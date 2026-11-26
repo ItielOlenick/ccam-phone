@@ -65,6 +65,24 @@ Client build (`client/.env.production.local`, then `npm run build`):
 | `VITE_CCAM_DEFAULT_REPO` | Folder name picked first on New task, e.g. `my-app`. |
 | `VITE_CCAM_QUICK_TASK` | One shortcut button on New task for that folder, as `Label\|prompt`. |
 
+## How tmux is used
+
+tmux is the only way the dashboard reaches an agent, and it needs no setup beyond being installed
+(`tmux` on the `PATH`, or `CCAM_TMUX_BIN`).
+
+- **Agents the dashboard starts** go in a tmux session named `tasks`, one window each. The session
+  and the tmux server are created on the first New task if they are not there. Open them in a
+  terminal with `tmux attach -t tasks`.
+- **Agents you start yourself** work too, as long as you start them inside tmux, in any session:
+  run `tmux`, then `claude` or `codex` in a pane. The dashboard finds the pane from the agent's
+  process and can then type replies and answer its prompts.
+- **Agents outside tmux** show up and can be read, but not typed to. Once such a session has ended,
+  "Continue this session" on its page reopens it in a `tasks` window.
+- **Restarts**: with systemd, the tmux server is started in its own scope (`systemd-run --user`),
+  so restarting the dashboard does not stop the agents. Set `CCAM_NO_SYSTEMD_SCOPE=1` to skip that.
+- **Reboots**: tmux does not come back by itself. If you use a save-and-restore tool, name it in
+  `CCAM_TMUX_RESTORE` so a scheduled job can bring the windows back before it runs.
+
 Pair a phone by opening `https://<your host>/#token=<dashboard token>` once. The token is saved in
 that browser.
 
