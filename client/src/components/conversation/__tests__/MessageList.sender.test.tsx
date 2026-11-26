@@ -159,7 +159,7 @@
  *   tests.
  * ============================================================================= */
 import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MessageList } from "../MessageList";
 import type { TranscriptMessage } from "../../../lib/types";
 
@@ -183,7 +183,7 @@ describe("MessageList — sender attribution", () => {
       }),
       msg({
         sender: "system",
-        content: [{ type: "text", text: "<task-notification>\n<task-id>x</task-id>\n" }],
+        content: [{ type: "text", text: "Injected harness context" }],
       }),
       msg({ sender: "orchestrator", content: [{ type: "text", text: "Light research task…" }] }),
     ];
@@ -193,6 +193,67 @@ describe("MessageList — sender attribution", () => {
     expect(screen.getByText("Assistant")).toBeInTheDocument();
     expect(screen.getByText("System")).toBeInTheDocument();
     expect(screen.getByText("Main agent")).toBeInTheDocument();
+  });
+
+  it("folds task notifications and compaction summaries into one-line rows without a header", () => {
+    const messages: TranscriptMessage[] = [
+      msg({
+        sender: "system",
+        content: [
+          {
+            type: "text",
+            text: '<task-notification>\n<task-id>x</task-id>\n<summary>Monitor event: "Watch deploy"</summary>\n<event>18:32:47 status=RESIZING</event>\n</task-notification>',
+          },
+        ],
+      }),
+      msg({
+        sender: "system",
+        content: [
+          {
+            type: "text",
+            text: "This session is being continued from a previous conversation that ran out of context.",
+          },
+        ],
+      }),
+    ];
+    render(<MessageList messages={messages} loading={false} />);
+
+    expect(screen.getByText("Watch deploy · 18:32:47 status=RESIZING")).toBeInTheDocument();
+    expect(
+      screen.getByText("Context compacted · summary of the earlier conversation")
+    ).toBeInTheDocument();
+    expect(screen.queryByText("System")).not.toBeInTheDocument();
+    expect(screen.queryByText(/ran out of context/)).not.toBeInTheDocument();
+  });
+
+  it("folds a message from another session into its own row, opened by a tap", () => {
+    const wrapped =
+      '<cross-session-message from="uds:/run/user/1000/cc-socks/1.sock" from-name="api-18" from-mode="bypass">\nPlease hold the restart.\nJob 20 is running.\n</cross-session-message>';
+    const messages: TranscriptMessage[] = [
+      // Delivered while the session worked: the tag alone.
+      msg({ sender: "system", content: [{ type: "text", text: wrapped }] }),
+      // Delivered while it was idle: a lead line before the tag, handling notes after it.
+      msg({
+        sender: "system",
+        content: [
+          {
+            type: "text",
+            text: `Another Claude session sent a message:\n${wrapped.replace("api-18", "web-66")}\n\nThis came from another Claude session, not typed by your user.`,
+          },
+        ],
+      }),
+    ];
+    render(<MessageList messages={messages} loading={false} />);
+
+    const first = screen.getByText("Message from session api-18 · Please hold the restart.");
+    expect(
+      screen.getByText("Message from session web-66 · Please hold the restart.")
+    ).toBeInTheDocument();
+    expect(screen.queryByText("System")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Job 20 is running/)).not.toBeInTheDocument();
+    fireEvent.click(first);
+    const body = screen.getByText(/Job 20 is running/);
+    expect(body.textContent).not.toMatch(/cross-session-message|not typed by your user/);
   });
 
   it("falls back to type-based labels when sender is absent (legacy payloads)", () => {

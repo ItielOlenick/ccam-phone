@@ -25,10 +25,17 @@ const path = require("node:path");
 const claudeRuns = require("../lib/run-spawner");
 const codexRuns = require("../lib/codex-run-spawner");
 const { startCodexAppServer } = require("../lib/codex-app-server");
+const { allowedHostnames } = require("../lib/security");
 
 const router = Router();
 
-const ALLOWED_ORIGIN_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "0.0.0.0"]);
+const LOOPBACK_ORIGIN_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "0.0.0.0"]);
+// Loopback, plus the names the operator allowlisted in DASHBOARD_ALLOWED_HOSTS
+// (e.g. a `tailscale serve` hostname), the same allowlist the Host guard and CORS use.
+const ALLOWED_ORIGIN_HOSTS = {
+  has: (name) =>
+    LOOPBACK_ORIGIN_HOSTS.has(name) || allowedHostnames().includes(String(name).toLowerCase()),
+};
 
 /**
  * Loopback-Origin guard. Browser requests carry Origin; if it's not localhost,
@@ -196,6 +203,20 @@ router.get("/cwds", (_req, res) => {
     }
   } catch {
     /* ignore — DB may not be ready in tests */
+  }
+
+  // Repos under CCAM_REPOS_DIR (unset = skipped), so a project can be picked before it has
+  // ever had a session here.
+  const reposDir = process.env.CCAM_REPOS_DIR;
+  if (reposDir) {
+    try {
+      for (const name of fs.readdirSync(reposDir).sort()) {
+        const p = path.join(reposDir, name);
+        if (fs.existsSync(path.join(p, ".git"))) push("repo", p, name);
+      }
+    } catch {
+      /* unreadable */
+    }
   }
 
   res.json({ items: out });
@@ -447,6 +468,7 @@ router.post("/:id/message", async (req, res) => {
   try {
     const provider = providerOf(body.provider);
     const result = await spawnerFor(provider).sendInput(req.params.id, text);
+    require("../lib/presence-mark").mark(null, "send");
     return res.json(result);
   } catch (err) {
     const status = err.code === "ENOTFOUND" ? 404 : 400;

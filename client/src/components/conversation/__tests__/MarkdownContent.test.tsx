@@ -228,6 +228,38 @@ describe("<MarkdownContent />", () => {
     expect(screen.getByText("just a normal sentence.")).toBeInTheDocument();
   });
 
+  it.each(["| -- | -- |", "| - | :-: |", "|---|---|", "-- | --"])(
+    "renders a table whose divider row is %s",
+    (divider) => {
+      const { container } = render(
+        <MarkdownContent
+          text={`Re-checked:\n\n| Follow-up | Now |\n${divider}\n| One | Done |\n| Two | Todo |`}
+        />
+      );
+      expect(container.querySelectorAll("thead th")).toHaveLength(2);
+      expect(container.querySelectorAll("tbody tr")).toHaveLength(2);
+      expect(container.textContent).not.toContain("|");
+    }
+  );
+
+  it("renders a table directly under a line of text", () => {
+    const { container } = render(
+      <MarkdownContent
+        text={"**Scheduled now:**\n| When | What |\n|---|---|\n| 9 PM | Release |"}
+      />
+    );
+    expect(container.querySelector("strong")).not.toBeNull();
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(container.textContent).not.toContain("|");
+  });
+
+  it("keeps pipe lines without a divider row as text", () => {
+    const { container } = render(
+      <MarkdownContent text={"| a | b |\n| c | d |\n\nx || y\n|| --"} />
+    );
+    expect(container.querySelector("table")).toBeNull();
+  });
+
   it("handles empty input safely", () => {
     const { container } = render(<MarkdownContent text="" />);
     // Wrapper exists but no block elements

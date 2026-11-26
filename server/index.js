@@ -24,6 +24,7 @@ const {
   hasExclusiveDataDirOwnership,
 } = require("./lib/server-info");
 const { getDataDir } = require("./lib/claude-home");
+const { gzipAssets, gzipJson } = require("./lib/compress");
 const {
   resolveHost,
   isLoopbackHostname,
@@ -50,6 +51,10 @@ const updatesRouter = require("./routes/updates");
 const ccConfigRouter = require("./routes/cc-config");
 const codexConfigRouter = require("./routes/codex-config");
 const runRouter = require("./routes/run");
+const terminalRouter = require("./routes/terminal");
+const defaultsRouter = require("./routes/defaults");
+const jobsRouter = require("./routes/jobs");
+const speechRouter = require("./routes/speech");
 const alertsRouter = require("./routes/alerts");
 const webhooksRouter = require("./routes/webhooks");
 const remoteSourcesRouter = require("./routes/remote-sources");
@@ -82,6 +87,7 @@ function createApp() {
   app.use("/api/hooks/ingest-transcript", remotePushGuard, express.json({ limit: "8mb" }));
   app.use(express.json({ limit: "1mb" }));
   app.use("/api", tokenGuard);
+  app.use("/api", gzipJson());
   app.use("/api/hooks", hookGuard);
 
   app.use("/api/sessions", sessionsRouter);
@@ -99,6 +105,10 @@ function createApp() {
   app.use("/api/cc-config", ccConfigRouter);
   app.use("/api/codex-config", codexConfigRouter);
   app.use("/api/run", runRouter);
+  app.use("/api/terminal", terminalRouter);
+  app.use("/api/defaults", defaultsRouter);
+  app.use("/api/jobs", jobsRouter);
+  app.use("/api/speech", speechRouter);
   app.use("/api/alerts", alertsRouter);
   app.use("/api/webhooks", webhooksRouter);
   app.use("/api/remote-sources", remoteSourcesRouter);
@@ -178,6 +188,7 @@ function startServer(app, port) {
     //     so they must revalidate every load — without this the browser's
     //     heuristic cache happily serves a stale index.html that references
     //     asset hashes that no longer exist on disk.
+    app.use("/assets", gzipAssets(clientDist));
     app.use(
       express.static(clientDist, {
         etag: true,
@@ -520,6 +531,17 @@ function startBackgroundServices() {
   const { startUpdateScheduler } = require("./update-scheduler");
   const { broadcast } = require("./websocket");
   startUpdateScheduler({ broadcast });
+  try {
+    const { startJobRunner } = require("./job-runner");
+    startJobRunner({ db: require("./db").db, broadcast });
+  } catch (err) {
+    console.warn("job runner failed to start:", err.message);
+  }
+  try {
+    require("./lib/starting-tasks").watch();
+  } catch (err) {
+    console.warn("starting-task watch failed to start:", err.message);
+  }
   try {
     const { startCcWatcher } = require("./lib/cc-watcher");
     startCcWatcher({ broadcast });
@@ -1554,6 +1576,15 @@ if (require.main === module) {
       /* websocket may not be initialised */
     }
 
+    // Let a job that is being delivered finish, so it isn't left claimed.
+    const jobs = (() => {
+      try {
+        return require("./job-runner").activeRunner()?.stop() ?? Promise.resolve();
+      } catch {
+        return Promise.resolve();
+      }
+    })();
+
     const closeDb = () => {
       try {
         require("./db").db.close();
@@ -1568,8 +1599,10 @@ if (require.main === module) {
       // connection is not open" (e.g. server/routes/agents.js).
       httpServer.close(() => {
         console.log("HTTP server closed.");
-        closeDb();
-        process.exit(0);
+        void jobs.finally(() => {
+          closeDb();
+          process.exit(0);
+        });
       });
       // Drop lingering IDLE keep-alive sockets so close() fires promptly (under
       // `node --watch` this turns a multi-second "waiting for graceful
@@ -1598,8 +1631,10 @@ if (require.main === module) {
     // the callback above never ran, so this is the only path that flushes
     // SQLite before exit (closeDb is idempotent, so a normal drain is fine).
     setTimeout(() => {
-      closeDb();
-      process.exit(0);
+      void Promise.race([jobs, new Promise((r) => setTimeout(r, 10_000))]).finally(() => {
+        closeDb();
+        process.exit(0);
+      });
     }, 5000).unref();
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));
@@ -1657,12 +1692,12 @@ if (require.main === module) {
   const sweepWorkflowSeen = new Map();
   setInterval(() => {
     // 1. Stale session cleanup — batch agent updates to avoid N+1 queries
-    const stale = cleanupDb.stmts.findStaleSessions.all(
-      "__periodic__",
-      STALE_MINUTES,
-      STALE_MINUTES,
-      STALE_MINUTES
-    );
+    // A Claude session whose process is still running is idle, not abandoned (it can sit for
+    // hours with the terminal open), so leave it out.
+    const liveIds = require("./lib/claude-live").liveClaudeSessionIds();
+    const stale = cleanupDb.stmts.findStaleSessions
+      .all("__periodic__", STALE_MINUTES, STALE_MINUTES, STALE_MINUTES)
+      .filter((s) => !liveIds.has(s.id));
     const now = new Date().toISOString();
     if (stale.length > 0) {
       const staleIds = stale.map((s) => s.id);

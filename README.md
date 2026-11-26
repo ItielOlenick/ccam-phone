@@ -1,5 +1,7 @@
 # Agent Dashboard for Claude Code, Cursor & Codex
 
+> **This is a fork.** It adds a phone-first lean mode, agents in tmux, replies and answers from the session page, and scheduled jobs. See [docs/FORK.md](docs/FORK.md). Everything below is upstream's README.
+
 ### A local-first control room for AI coding agents
 
 Monitor Claude Code, Cursor, and Codex sessions in real time. Follow conversations and tools, inspect agent hierarchies, understand token usage and cost, analyze orchestration, and operate local agents from one responsive dashboard.

@@ -89,11 +89,16 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil(
     clients.matchAll({ type: "window" }).then((windowClients) => {
+      // Pushes about a session carry its page (data.url): open it there.
+      const url = event.notification.data && event.notification.data.url;
       for (const client of windowClients) {
         if (client.focus) {
+          if (url && client.navigate)
+            return client.navigate(url).then((c) => (c || client).focus());
           return client.focus();
         }
       }
+      if (url && clients.openWindow) return clients.openWindow(url);
     })
   );
 });

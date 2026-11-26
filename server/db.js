@@ -1264,6 +1264,9 @@ try {
   db.prepare("ALTER TABLE agents ADD COLUMN awaiting_reason TEXT").run();
 }
 
+// Scheduled jobs (lib/job-store.js).
+require("./lib/job-store").migrate(db);
+
 // Migrate: add `transcript_path` to sessions for fast active-session sweep.
 // Before this, the periodic compaction sweep had to do
 //   SELECT DISTINCT json_extract(events.data, '$.transcript_path') ...
@@ -1636,6 +1639,17 @@ try {
   db.pragma("foreign_keys = ON");
 }
 
+// Claude Code sessions whose process is alive right now (~/.claude/sessions/<pid>.json). An
+// idle live session sends no events for hours, so the stale rule below must never end one,
+// and one ended by mistake earlier (by this rule or the liveness reaper) is reopened.
+const liveClaudeIds = JSON.stringify([...require("./lib/claude-live").liveClaudeSessionIds()]);
+db.prepare(
+  `UPDATE sessions SET status = 'active', ended_at = NULL
+   WHERE status IN ('completed', 'abandoned')
+     AND COALESCE(provider, 'claude') = 'claude'
+     AND id IN (SELECT value FROM json_each(?))`
+).run(liveClaudeIds);
+
 // Startup cleanup: mark stale active sessions as completed.
 // Legacy sessions (created before SessionEnd hook) will never receive a SessionEnd event,
 // so they stay "active" forever. Complete any active session whose last event is older than
@@ -1687,8 +1701,9 @@ db.prepare(
       WHERE e.session_id = sessions.id
         AND e.created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')
     )
+    AND id NOT IN (SELECT value FROM json_each(?))
 `
-).run();
+).run(liveClaudeIds);
 
 // Startup cleanup: complete orphaned agents on finished sessions
 db.prepare(

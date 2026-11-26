@@ -786,6 +786,9 @@
 // are specific to a single client feature area are declared further down in this
 // file instead of being imported here.
 // ─────────────────────────────────────────────────────────────────────────────
+import type { Job, JobDetail, JobEdit } from "./jobs";
+import type { SessionTimers } from "./timers";
+import type { PendingQuestion } from "./askCard";
 import type {
   Agent,
   AlertEvent,
@@ -865,6 +868,13 @@ function applyScope(qs: URLSearchParams): URLSearchParams {
  *
  * @returns The resolved token string, or `null` when none is configured/available.
  */
+/** Defaults for a new Claude task. Empty model/effort = Claude's own default. */
+export interface CcamDefaults {
+  model: string;
+  effort: string;
+  codeMode: boolean;
+}
+
 export function dashboardToken(): string | null {
   try {
     // Prefer a server-injected global (set into the page before the app boots).
@@ -942,6 +952,23 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
  * per-method docs below focus on the specific route, params, and response shape.
  */
 export const api = {
+  /** POST /api/speech - one part of a reply as spoken audio (MP3), in a voice from lib/speechVoices. */
+  speech: async (text: string, voice: string): Promise<Blob> => {
+    const token = dashboardToken();
+    const res = await fetch(`${BASE}/speech`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { "x-dashboard-token": token } : {}),
+      },
+      body: JSON.stringify({ text, voice }),
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      throw new Error(data.error?.message || `HTTP ${res.status}`);
+    }
+    return res.blob();
+  },
   // ───────────────────────── Updates / self-update API ─────────────────────────
   /** Self-update status: whether this install is a git clone and, if so,
    *  whether the tracked upstream/origin remote is ahead. Backs the "update
@@ -1004,6 +1031,15 @@ export const api = {
   // ─────────────────────────────── Sessions API ───────────────────────────────
   /** Session CRUD/read, plus their nested agents/events/transcripts. */
   sessions: {
+    /**
+     * PATCH /api/sessions/:id - mark a session done (status completed) on the dashboard only.
+     * It doesn't stop a process; a session that is still running reopens on its next event.
+     */
+    markDone: (id: string) =>
+      request<{ session: Session }>(`/sessions/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: "completed", ended_at: new Date().toISOString() }),
+      }),
     /**
      * GET /api/sessions/facets - distinct `cwd` values for the filter dropdown.
      *
@@ -1103,10 +1139,13 @@ export const api = {
      * one round-trip. The id is URL-encoded to stay safe for path use.
      *
      * @param id The session id.
+     * @param opts `{ events: false }` asks the server to leave the event feed out (`?events=0`);
+     *   the detail page pages events separately, and a long session's feed is megabytes.
      * @returns `{ session, agents, events, workflows }` for the detail view.
      */
-    get: (id: string) => {
+    get: (id: string, opts?: { events?: boolean }) => {
       const qs = applyScope(new URLSearchParams());
+      if (opts?.events === false) qs.set("events", "0");
       return request<{
         session: Session;
         agents: Agent[];
@@ -2148,6 +2187,141 @@ export const api = {
   // ────────────────────────────────── Run API ─────────────────────────────────
   /** Spawn/manage Claude Code processes and interactive Codex app-server
    * threads launched from the dashboard's Run Agent page. */
+  /**
+   * Sessions that run in a tmux pane on this machine (server `routes/terminal.js`).
+   * `get` rejects with "not running in tmux" when the session has no pane.
+   */
+  /** Scheduled jobs (server/routes/jobs.js). */
+  jobs: {
+    /** GET /api/jobs - open jobs, undismissed problems, and the last day's finished ones. */
+    list: () => request<{ jobs: Job[] }>("/jobs"),
+    /** GET /api/jobs?all=1 - every job, oldest due first. */
+    all: () => request<{ jobs: Job[] }>("/jobs?all=1"),
+    /** GET /api/jobs/timers - timers set inside open sessions. */
+    timers: () => request<{ sessions: SessionTimers[] }>("/jobs/timers"),
+    /** POST /api/jobs/timers/:session/move - have the session turn its timers into jobs. */
+    moveTimers: (sessionId: string) =>
+      request<{ job: Job }>(`/jobs/timers/${sessionId}/move`, { method: "POST", body: "{}" }),
+    /** GET /api/jobs/:id - one job with its log. */
+    get: (id: number) => request<{ job: JobDetail }>(`/jobs/${id}`),
+    /** PATCH /api/jobs/:id - change a pending job. */
+    edit: (id: number, body: JobEdit) =>
+      request<{ job: Job }>(`/jobs/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    /** POST /api/jobs/:id/run-now - make a pending job due now; the runner still starts it once. */
+    runNow: (id: number) =>
+      request<{ job: Job }>(`/jobs/${id}/run-now`, { method: "POST", body: "{}" }),
+    /** POST /api/jobs/:id/cancel - cancel a pending job. */
+    cancel: (id: number) =>
+      request<{ job: Job }>(`/jobs/${id}/cancel`, { method: "POST", body: "{}" }),
+    /** POST /api/jobs/:id/dismiss - take a missed, failed or unanswered job off "Needs you". */
+    dismiss: (id: number) =>
+      request<{ job: Job }>(`/jobs/${id}/dismiss`, { method: "POST", body: "{}" }),
+  },
+  terminal: {
+    /** POST /api/terminal/presence - the person tapped, scrolled or typed on a visible page (time tracking). */
+    presence: (sessionId?: string) =>
+      request<{ ok: boolean }>("/terminal/presence", {
+        method: "POST",
+        body: JSON.stringify(sessionId ? { sessionId } : {}),
+      }),
+    /** GET /api/terminal/:sessionId - the pane id and its current screen text. */
+    get: (sessionId: string, lines = 80, start = false) =>
+      request<{
+        pane: string;
+        screen: string;
+        /** "starting": the agent has not begun. "exited": it stopped (only with `start`). */
+        state?: "starting" | "running" | "exited";
+        /** The AskUserQuestion call the agent waits on, from its hook; null when none is known. */
+        question?: { questions: PendingQuestion[]; at: string } | null;
+      }>(`/terminal/${encodeURIComponent(sessionId)}?lines=${lines}${start ? "&start=1" : ""}`),
+    /** GET /api/terminal/starting - task windows whose agent has not begun. */
+    starting: () => request<{ windows: StartingWindow[] }>("/terminal/starting"),
+    /**
+     * POST /api/terminal/:sessionId/send - type text (Enter after unless submit=false) or named
+     * keys. With the same `sendId` it is typed once however often it is asked.
+     */
+    send: (
+      sessionId: string,
+      body: { text?: string; submit?: boolean; keys?: string[]; sendId?: string },
+      signal?: AbortSignal
+    ) =>
+      request<{ ok: true; screen: string }>(`/terminal/${encodeURIComponent(sessionId)}/send`, {
+        method: "POST",
+        body: JSON.stringify(body),
+        ...(signal ? { signal } : {}),
+      }),
+    /**
+     * POST /api/terminal/upload - save a file from this device on the server for an agent to read.
+     * Sent as raw bytes (octet-stream, so a .json file isn't parsed as a request body).
+     */
+    upload: async (file: File): Promise<{ path: string }> => {
+      const token = dashboardToken();
+      const res = await fetch(`${BASE}/terminal/upload?name=${encodeURIComponent(file.name)}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          ...(token ? { "x-dashboard-token": token } : {}),
+        },
+        body: file,
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        path?: string;
+        error?: { message?: string };
+      };
+      if (!res.ok || !data.path) throw new Error(data.error?.message || `HTTP ${res.status}`);
+      return { path: data.path };
+    },
+    /** POST /api/terminal/:sessionId/model - switch an idle Claude session's model, this session only. */
+    model: (sessionId: string, model: string) =>
+      request<{ ok: true; message: string }>(`/terminal/${encodeURIComponent(sessionId)}/model`, {
+        method: "POST",
+        body: JSON.stringify({ model }),
+      }),
+    /** GET /api/terminal/:sessionId/code-mode - whether a Claude chat started in Code Mode (null: unknown). */
+    codeMode: (sessionId: string) =>
+      request<{ codeMode: boolean | null }>(`/terminal/${encodeURIComponent(sessionId)}/code-mode`),
+    /** GET /api/terminal/:sessionId/effort - the thinking effort a live Claude session last used, or "". */
+    effort: (sessionId: string) =>
+      request<{ effort: string }>(`/terminal/${encodeURIComponent(sessionId)}/effort`),
+    /** POST /api/terminal/:sessionId/model - switch its thinking effort, this session only. */
+    setEffort: (sessionId: string, effort: string) =>
+      request<{ ok: true; message: string }>(`/terminal/${encodeURIComponent(sessionId)}/model`, {
+        method: "POST",
+        body: JSON.stringify({ effort }),
+      }),
+    /** POST /api/terminal/:sessionId/end - end the agent (Esc, then /exit or /quit). */
+    end: (sessionId: string, provider: "claude" | "codex") =>
+      request<{ ok: true }>(`/terminal/${encodeURIComponent(sessionId)}/end`, {
+        method: "POST",
+        body: JSON.stringify({ provider }),
+      }),
+    /**
+     * POST /api/terminal/spawn - start Claude or Codex in a new window of the "tasks" tmux
+     * session (new task, or resume an ended session). sessionId is null for a new Codex task.
+     */
+    spawn: (body: {
+      provider?: "claude" | "codex";
+      cwd: string;
+      prompt?: string;
+      resumeSessionId?: string;
+      /** Claude only: a model alias from lib/claudeModels. */
+      model?: string;
+      /** Claude only: an effort level from lib/claudeModels. */
+      effort?: string;
+      /** Claude only, new chats: start in Code Mode. A resume keeps the chat's own mode. */
+      codeMode?: boolean;
+    }) =>
+      request<{ pane: string; sessionId: string | null; key?: string; ready: boolean }>(
+        "/terminal/spawn",
+        { method: "POST", body: JSON.stringify(body) }
+      ),
+  },
+  /** The dashboard's defaults for a new Claude task (server `routes/defaults.js`). */
+  defaults: {
+    get: () => request<CcamDefaults>("/defaults"),
+    set: (patch: Partial<CcamDefaults>) =>
+      request<CcamDefaults>("/defaults", { method: "PUT", body: JSON.stringify(patch) }),
+  },
   run: {
     /**
      * GET /api/run - currently tracked runs (in-memory handles) plus
@@ -3564,11 +3738,19 @@ export interface DashboardRunHistoryItem {
   isLive: boolean;
 }
 
+/** A task window whose agent has not begun (GET /api/terminal/starting). */
+export interface StartingWindow {
+  /** The session's id, or a window id for a new Codex task. */
+  key: string;
+  prompt: string;
+  cwd: string;
+}
+
 /** One suggested working directory for the Run page's cwd picker. */
 export interface CwdSuggestion {
   /** "dashboard" = this server's own cwd; "home" = user's home dir; "recent"
    *  = previously used for a run. */
-  kind: "dashboard" | "home" | "recent";
+  kind: "dashboard" | "home" | "recent" | "repo";
   /** Absolute directory path that is filled in when the suggestion is picked. */
   path: string;
   /** Display label; defaults to the directory's base name. */

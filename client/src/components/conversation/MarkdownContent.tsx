@@ -229,7 +229,7 @@ const OL_RE = /^(\s*)(\d+)\.\s+(.*)$/;
 /** Block quote line starting with `>`. */
 const QUOTE_RE = /^\s*>\s?(.*)$/;
 /** Table header divider row, such as `| --- | :---: |`. */
-const TABLE_DIVIDER_RE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+const TABLE_DIVIDER_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
 
 /**
  * Split a markdown table row into cell texts, dropping the outer pipes and honoring `\|` escapes
@@ -406,7 +406,8 @@ function parseBlocks(src: string): Block[] {
         HR_RE.test(nl) ||
         UL_RE.test(nl) ||
         OL_RE.test(nl) ||
-        QUOTE_RE.test(nl)
+        QUOTE_RE.test(nl) ||
+        (nl.includes("|") && i + 1 < lines.length && TABLE_DIVIDER_RE.test(lines[i + 1]!))
       ) {
         break;
       }

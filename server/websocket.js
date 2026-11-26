@@ -60,6 +60,11 @@ function initWebSocket(server) {
 }
 
 function broadcast(type, data) {
+  try {
+    require("./lib/needs-you-push").observe(type, data);
+  } catch {
+    /* push is best-effort */
+  }
   if (!wss) return;
   const message = JSON.stringify({ type, data, timestamp: new Date().toISOString() });
   wss.clients.forEach((client) => {

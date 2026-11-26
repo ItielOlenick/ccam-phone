@@ -985,6 +985,8 @@
  * compatible (see the project's change guidelines for API/DB/WebSocket areas).
  */
 
+import { LEAN } from "./lean";
+
 // ───── Core lifecycle enums ─────
 // Small string-literal unions that model the persisted state machines for
 // sessions and agents. They are stored verbatim in SQLite `status`/`type`
@@ -2317,6 +2319,7 @@ export interface WSMessage {
   type:
     | "session_created"
     | "session_updated"
+    | "jobs_updated"
     | "agent_created"
     | "agent_updated"
     | "new_event"
@@ -2335,6 +2338,7 @@ export interface WSMessage {
   /** The message body, whose concrete shape is selected by `type` above. */
   data:
     | Session
+    | { id: number | null }
     | Agent
     | DashboardEvent
     | ImportProgressMessage
@@ -2927,6 +2931,20 @@ export interface WorkflowRunDetail {
 
 // ───── Status presentation lookup (agents) ─────
 
+const GREEN = {
+  color: "text-emerald-400",
+  bg: "bg-emerald-500/10 border-emerald-500/20",
+  dot: "bg-emerald-400",
+};
+const VIOLET = {
+  color: "text-violet-400",
+  bg: "bg-violet-500/10 border-violet-500/20",
+  dot: "bg-violet-400",
+};
+// Lean mode swaps the two, to match the Board: Working is violet and Done is green.
+const RUNNING_COLORS = LEAN ? VIOLET : GREEN;
+const FINISHED_COLORS = LEAN ? GREEN : VIOLET;
+
 /**
  * UI presentation lookup for {@link EffectiveAgentStatus}: the i18n key, text
  * color, badge background, and status-dot Tailwind classes for each state.
@@ -2940,12 +2958,10 @@ export const STATUS_CONFIG: Record<
   EffectiveAgentStatus,
   { labelKey: string; color: string; bg: string; dot: string }
 > = {
-  // Green: the agent is actively running a tool / doing work.
+  // Green (violet in lean mode): the agent is actively running a tool / doing work.
   working: {
     labelKey: "common:status.working",
-    color: "text-emerald-400",
-    bg: "bg-emerald-500/10 border-emerald-500/20",
-    dot: "bg-emerald-400",
+    ...RUNNING_COLORS,
   },
   // Yellow: idle-between-turns, or (via the AWAITING_STATUS overlay) blocked
   // on user input - attention may be required.
@@ -2955,12 +2971,10 @@ export const STATUS_CONFIG: Record<
     bg: "bg-yellow-500/10 border-yellow-500/20",
     dot: "bg-yellow-400",
   },
-  // Violet: the agent finished cleanly.
+  // Violet (green in lean mode): the agent finished cleanly.
   completed: {
     labelKey: "common:status.completed",
-    color: "text-violet-400",
-    bg: "bg-violet-500/10 border-violet-500/20",
-    dot: "bg-violet-400",
+    ...FINISHED_COLORS,
   },
   // Red: the agent ended in an error state.
   error: {
@@ -3077,6 +3091,15 @@ export interface TranscriptMessage {
   /** ISO timestamp from the transcript line; null if the line had none.
    *  Used to order and time-stamp messages in the conversation view. */
   timestamp: string | null;
+  /** Set by the client only: a message the user sent from the dashboard that the
+   *  transcript does not show yet. Rendered dimmed with a "Not read yet" tag. */
+  pending?: boolean;
+  /** For a pending message: its id in `lib/drafts.ts`, and whether it went out. */
+  pendingId?: string;
+  sendState?: "sending" | "sent" | "failed";
+  /** Why a pending message was not sent, and whether it can be tried again as it is. */
+  sendError?: string;
+  canRetry?: boolean;
   /** The message's content blocks; see {@link TranscriptContent}. A single
    *  message can mix text, thinking, tool_use, and tool_result blocks. */
   content: TranscriptContent[];
@@ -3160,12 +3183,10 @@ export const SESSION_STATUS_CONFIG: Record<
   EffectiveSessionStatus,
   { labelKey: string; color: string; bg: string; dot: string }
 > = {
-  // Green: the session is live and running.
+  // Green (violet in lean mode): the session is live and running.
   active: {
     labelKey: "common:status.active",
-    color: "text-emerald-400",
-    bg: "bg-emerald-500/10 border-emerald-500/20",
-    dot: "bg-emerald-400",
+    ...RUNNING_COLORS,
   },
   // Yellow: blocked on user input via the AWAITING_STATUS overlay.
   waiting: {
@@ -3174,12 +3195,10 @@ export const SESSION_STATUS_CONFIG: Record<
     bg: "bg-yellow-500/10 border-yellow-500/20",
     dot: "bg-yellow-400",
   },
-  // Violet: the session ended cleanly (SessionEnd).
+  // Violet (green in lean mode): the session ended cleanly (SessionEnd).
   completed: {
     labelKey: "common:status.completed",
-    color: "text-violet-400",
-    bg: "bg-violet-500/10 border-violet-500/20",
-    dot: "bg-violet-400",
+    ...FINISHED_COLORS,
   },
   // Red: the session ended in an error state.
   error: {

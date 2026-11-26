@@ -182,6 +182,8 @@ import { useEffect } from "react";
 import i18n from "../i18n";
 import { eventBus } from "../lib/eventBus";
 import { subscribeToPush } from "../lib/push";
+import { dashboardToken } from "../lib/api";
+import { LEAN } from "../lib/lean";
 import type { WSMessage, Session, Agent, DashboardEvent } from "../lib/types";
 
 /** localStorage key for notification preferences, shared with the Settings page. */
@@ -238,6 +240,20 @@ function loadPrefs(): NotifPrefs {
 }
 
 /**
+ * Saves the master switch ({@link NotifPrefs.enabled}) without touching the per-event flags.
+ * The Board bell calls this so turning notifications off survives a reload: on mount,
+ * {@link useNotifications} re-subscribes whenever `enabled` is true.
+ * @param enabled New master switch value.
+ */
+export function setNotificationsEnabled(enabled: boolean) {
+  try {
+    localStorage.setItem(NOTIF_KEY, JSON.stringify({ ...loadPrefs(), enabled }));
+  } catch {
+    // Storage blocked: the setting lasts only until reload.
+  }
+}
+
+/**
  * Shows a browser notification, preferring a server-relayed push (so it can
  * arrive even if this tab isn't the active one, or the browser is backgrounded)
  * and falling back to a local service-worker/`Notification` call if the
@@ -250,7 +266,10 @@ async function notify(title: string, body: string) {
   try {
     await fetch("/api/push/send", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(dashboardToken() ? { "x-dashboard-token": dashboardToken() as string } : {}),
+      },
       body: JSON.stringify({ title, body }),
     });
   } catch {
@@ -283,6 +302,10 @@ export function useNotifications() {
     if (prefs.enabled && "Notification" in window && Notification.permission === "granted") {
       subscribeToPush().catch(() => {});
     }
+
+    // Lean mode: the server sends "needs you" pushes itself (server/lib/needs-you-push.js),
+    // so the tab doesn't also push on session events.
+    if (LEAN) return;
 
     return eventBus.subscribe((msg: WSMessage) => {
       const prefs = loadPrefs();

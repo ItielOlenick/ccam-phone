@@ -12,6 +12,7 @@ const { v4: uuidv4 } = require("uuid");
 const dbModule = require("../db");
 const { stmts, db } = dbModule;
 const { broadcast } = require("../websocket");
+const permissionPrompts = require("../lib/permission-prompts");
 const TranscriptCache = require("../lib/transcript-cache");
 const {
   scanAndImportSubagents,
@@ -213,14 +214,26 @@ function clearAwaitingInputRespectingActor(
   subagentIsActor,
   broadcastUpdates
 ) {
-  if (subagentIsActor) {
-    const sess = stmts.getSession.get(sessionId);
-    if (sess && sess.awaiting_reason === "notification") {
-      // Main is blocked on the user; a subagent tool event must not clear it.
-      return;
-    }
+  const sess = stmts.getSession.get(sessionId);
+  if (sess && sess.awaiting_reason === "notification") {
+    // The call behind the prompt is known when the hooks carry tool_use_id: keep
+    // the flag until that call moves on, whoever sent this event. The heuristic
+    // can't tell, because Claude Code's internal agents send SubagentStop too and
+    // mark a working subagent completed.
+    const open = permissionPrompts.isOpen(sessionId);
+    if (open === true) return;
+    // Main is blocked on the user; a subagent tool event must not clear it.
+    if (open === null && subagentIsActor) return;
   }
   clearAwaitingInput(sessionId, mainAgentId, broadcastUpdates);
+}
+
+// True while a permission prompt raised the waiting flag and its call has not moved on.
+function permissionPromptOpen(sessionId) {
+  return (
+    stmts.getSession.get(sessionId)?.awaiting_reason === "notification" &&
+    permissionPrompts.isOpen(sessionId) === true
+  );
 }
 
 // True when the deepest currently-working agent is a subagent while the main
@@ -662,8 +675,13 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
   // or background tool finishing tells us nothing about whether the human
   // has actually responded, so those events must NOT clear the flag.
 
+  permissionPrompts.observeHook(sessionId, hookType, data);
+  require("../lib/pending-questions").observeHook(sessionId, hookType, toolName, data.tool_input);
+
   switch (hookType) {
     case "PreToolUse": {
+      if (toolName === "AskUserQuestion")
+        require("../lib/needs-you-push").notifyQuestion(sessionId);
       summary = `Using tool: ${toolName}`;
 
       // PreToolUse means Claude is actively running a tool, ergo the user
@@ -741,6 +759,7 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
       if (
         mainAgent &&
         !subagentIsActor &&
+        !permissionPromptOpen(sessionId) &&
         (mainAgent.status === "working" || mainAgent.status === "waiting")
       ) {
         stmts.updateAgent.run(null, "working", null, toolName, null, null, mainAgentId);
@@ -824,8 +843,11 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
         // Stamp the waiting flag in the same DB pass as the status update so
         // the post-write read returns a consistent (waiting, awaiting=set)
         // row.
-        stmts.setSessionAwaitingInput.run(now, "stop", sessionId);
-        if (mainAgentId) stmts.setAgentAwaitingInput.run(now, "stop", mainAgentId);
+        // A worker's permission prompt still open outlives main's turn: keep "Asking you".
+        if (!permissionPromptOpen(sessionId)) {
+          stmts.setSessionAwaitingInput.run(now, "stop", sessionId);
+          if (mainAgentId) stmts.setAgentAwaitingInput.run(now, "stop", mainAgentId);
+        }
       }
 
       // Now broadcast — single agent_updated reflecting the final state.
@@ -838,6 +860,13 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
 
     case "SubagentStop": {
       summary = `Subagent completed`;
+      // The agent that asked for permission ended (its prompt was refused): nothing waits now.
+      if (
+        session.awaiting_reason === "notification" &&
+        permissionPrompts.isOpen(sessionId) === false
+      ) {
+        clearAwaitingInput(sessionId, mainAgentId, true);
+      }
       const subagents = stmts.listAgentsBySession.all(sessionId);
       let matchingSub = null;
 
@@ -935,12 +964,11 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
       // Clean up orphaned sessions: when a user runs /resume inside a session,
       // the parent session never receives Stop or SessionEnd. Mark any active
       // session that hasn't seen events for STALE_MINUTES as abandoned.
-      const staleSessions = stmts.findStaleSessions.all(
-        sessionId,
-        STALE_MINUTES,
-        STALE_MINUTES,
-        STALE_MINUTES
-      );
+      // Sessions whose Claude process is still running are idle, not abandoned.
+      const liveNow = require("../lib/claude-live").liveClaudeSessionIds();
+      const staleSessions = stmts.findStaleSessions
+        .all(sessionId, STALE_MINUTES, STALE_MINUTES, STALE_MINUTES)
+        .filter((s) => !liveNow.has(s.id));
       const now = new Date().toISOString();
       for (const stale of staleSessions) {
         const staleAgents = stmts.listAgentsBySession.all(stale.id);
@@ -996,8 +1024,10 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
       // dashboard reflects "Claude is now thinking on this" through the
       // entire response, including text-only replies that emit no
       // PreToolUse before Stop.
+      // Except a prompt Claude Code injected itself (a worker's finish message)
+      // while another worker's permission prompt is open.
       summary = "User prompt submitted";
-      clearAwaitingInput(sessionId, mainAgentId, true);
+      if (!permissionPromptOpen(sessionId)) clearAwaitingInput(sessionId, mainAgentId, true);
       if (mainAgent && mainAgent.status !== "completed" && mainAgent.status !== "error") {
         stmts.updateAgent.run(null, "working", null, null, null, null, mainAgentId);
         broadcast("agent_updated", stmts.getAgent.get(mainAgentId));
@@ -1027,6 +1057,7 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
         // so the dashboard can surface a yellow "Waiting" badge until the
         // user responds — at which point the next PreToolUse/Stop clears it.
         const ts = new Date().toISOString();
+        permissionPrompts.opened(sessionId, data.notification_type);
         stmts.setSessionAwaitingInput.run(ts, "notification", sessionId);
         broadcast("session_updated", stmts.getSession.get(sessionId));
         if (mainAgentId) {
@@ -2037,7 +2068,11 @@ function livenessReap({
       : null;
   if (!probe.available && !rolloutProbe?.available) return;
   const now = Date.now();
+  // Claude Code's own record of live sessions overrides the cwd probe (see lib/claude-live.js).
+  const liveIds =
+    provider === "claude" ? require("../lib/claude-live").liveClaudeSessionIds() : new Set();
   for (const sess of activeSessions) {
+    if (liveIds.has(sess.id)) continue;
     if (_before && (!_before.has(sess.id) || _before.get(sess.id) !== livenessEpoch(sess)))
       continue;
     if (rolloutProbe?.available && sess.transcript_path) {

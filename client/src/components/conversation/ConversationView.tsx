@@ -6,7 +6,8 @@
  * visibility-gated polling fallback, and a manual refresh button so the view
  * stays caught up even when events miss frames or the user is mid-text-only
  * turn. Cursor prompt-history refresh windows merge by stable message id while
- * its canonical transcript catches up. A top sentinel and scroll fallback
+ * its canonical transcript catches up. Messages sent from the reply box show at once, dimmed,
+ * until the transcript has them (`lib/drafts.ts`). A top sentinel and scroll fallback
  * make older pages load reliably for both Claude and Codex transcripts.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
@@ -206,6 +207,7 @@ import { api } from "../../lib/api";
 import { eventBus } from "../../lib/eventBus";
 import { isRemoteDataRefreshMessage } from "../../lib/remoteDataEvents";
 import { MessageList } from "./MessageList";
+import { settlePendingSends, usePendingSends } from "../../lib/drafts";
 import type { TranscriptMessage, TranscriptInfo, WSMessage } from "../../lib/types";
 
 /**
@@ -230,6 +232,16 @@ interface ConversationViewProps {
    * link.
    */
   initialTranscriptId?: string | null;
+  /** Told which subagent is on screen and the model of its last reply; null on the main agent. */
+  onSubagentView?: (view: SubagentView | null) => void;
+}
+
+/** The subagent shown in the conversation; `model` is null until its first reply is loaded. */
+export interface SubagentView {
+  /** Id of the session the subagent belongs to. */
+  sessionId: string;
+  /** Model id of the subagent's last reply, such as "claude-opus-5-5". */
+  model: string | null;
 }
 
 /**
@@ -239,7 +251,11 @@ interface ConversationViewProps {
  * visibility-gated poll. A refresh requested while a fetch is in flight is queued once, so no
  * update is dropped.
  */
-export function ConversationView({ sessionId, initialTranscriptId }: ConversationViewProps) {
+export function ConversationView({
+  sessionId,
+  initialTranscriptId,
+  onSubagentView,
+}: ConversationViewProps) {
   const { t } = useTranslation("sessions");
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
   const [total, setTotal] = useState(0);
@@ -252,6 +268,9 @@ export function ConversationView({ sessionId, initialTranscriptId }: Conversatio
   const [error, setError] = useState<string | null>(null);
   const [transcripts, setTranscripts] = useState<TranscriptInfo[]>([]);
   const [showNewMsg, setShowNewMsg] = useState(false);
+  /** The transcript `messages` were loaded from; behind `viewing` during a switch. */
+  const [messagesOf, setMessagesOf] = useState<string | null>(null);
+  const viewing = `${sessionId}|${selectedTranscript ?? "main"}`;
 
   // Track JSONL line numbers for incremental requests and history loading
   const lastLineRef = useRef(0);
@@ -316,6 +335,7 @@ export function ConversationView({ sessionId, initialTranscriptId }: Conversatio
         });
         if (cancelled) return;
         setMessages(result.messages);
+        setMessagesOf(viewing);
         setTotal(result.total);
         setHasMore(result.has_more);
         lastLineRef.current = result.last_line;
@@ -325,6 +345,7 @@ export function ConversationView({ sessionId, initialTranscriptId }: Conversatio
         if (cancelled) return;
         setError(err instanceof Error ? err.message : "Failed to load transcript");
         setMessages([]);
+        setMessagesOf(viewing);
         setTotal(0);
       } finally {
         if (!cancelled) setLoading(false);
@@ -335,7 +356,7 @@ export function ConversationView({ sessionId, initialTranscriptId }: Conversatio
     return () => {
       cancelled = true;
     };
-  }, [sessionId, selectedTranscript]);
+  }, [sessionId, selectedTranscript, viewing]);
 
   // Incrementally load new messages. Two modes:
   //   - bootstrap (lastLineRef === 0): the initial load saw an empty
@@ -586,6 +607,62 @@ export function ConversationView({ sessionId, initialTranscriptId }: Conversatio
     return () => observer.disconnect();
   }, [hasMore, loading, loadHistory]);
 
+  // Messages sent from the reply box that the transcript does not show yet: listed after the
+  // transcript's own, dimmed, until they arrive. They belong to the main transcript only.
+  const onMain = !selectedTranscript || selectedTranscript === "main";
+  const subagentModel =
+    onMain || loading || messagesOf !== viewing
+      ? null
+      : ([...messages].reverse().find((m) => m.model && m.model !== "<synthetic>")?.model ?? null);
+  useEffect(() => {
+    onSubagentView?.(onMain ? null : { sessionId, model: subagentModel });
+  }, [onSubagentView, sessionId, onMain, subagentModel]);
+  const pendingSends = usePendingSends(sessionId);
+  const pendingCount = pendingSends.length;
+  useEffect(() => {
+    if (onMain && !loading && messagesOf === viewing) settlePendingSends(sessionId, messages);
+  }, [sessionId, onMain, loading, messagesOf, viewing, messages, pendingCount]);
+  // A message just sent: bring it into view and look for it sooner than the next poll.
+  const shownPendingRef = useRef(pendingCount);
+  useEffect(() => {
+    const grew = pendingCount > shownPendingRef.current;
+    shownPendingRef.current = pendingCount;
+    if (!grew) return;
+    // The list scrolls inside the page, and on a phone its end can sit below the fold, so
+    // the page is moved as well.
+    const frame = requestAnimationFrame(() => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      container.scrollTop = container.scrollHeight;
+      const rows = container.querySelectorAll('[data-pending="true"]');
+      rows[rows.length - 1]?.scrollIntoView?.({ block: "center" });
+    });
+    const soon = window.setTimeout(() => fetchNewMessages(), 1200);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(soon);
+    };
+  }, [pendingCount, fetchNewMessages]);
+  const shown: TranscriptMessage[] =
+    onMain && pendingCount > 0
+      ? [
+          ...messages,
+          ...pendingSends.map(
+            (p): TranscriptMessage => ({
+              type: "user",
+              sender: "user",
+              timestamp: new Date(p.at).toISOString(),
+              content: [{ type: "text", text: p.text }],
+              pending: true,
+              pendingId: p.id,
+              sendState: p.state ?? "sent",
+              sendError: p.error,
+              canRetry: p.canRetry,
+            })
+          ),
+        ]
+      : messages;
+
   // Auto-scroll to bottom after initial load
   useEffect(() => {
     if (!loading && messages.length > 0) {
@@ -674,7 +751,7 @@ export function ConversationView({ sessionId, initialTranscriptId }: Conversatio
           <div className="flex items-center justify-center py-12 text-gray-500 text-sm">
             Loading conversation...
           </div>
-        ) : messages.length === 0 ? (
+        ) : shown.length === 0 ? (
           <div className="mx-auto max-w-md py-12 text-center">
             <p className="text-sm text-gray-400">No conversation records found.</p>
             <p className="mt-2 text-xs leading-relaxed text-gray-500">
@@ -685,7 +762,7 @@ export function ConversationView({ sessionId, initialTranscriptId }: Conversatio
             </p>
           </div>
         ) : (
-          <MessageList messages={messages} loading={false} />
+          <MessageList messages={shown} loading={false} />
         )}
       </div>
 

@@ -23,6 +23,14 @@
  *
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
+
+import { dashboardToken } from "./api";
+
+/** Dashboard token header for the push routes (they sit behind the token guard). */
+export function authHeaders(): Record<string, string> {
+  const t = dashboardToken();
+  return t ? { "x-dashboard-token": t } : {};
+}
 /*
  * GENERATED_MAINTAINER_REFERENCE:BEGIN
  *
@@ -259,10 +267,19 @@ export async function subscribeToPush(): Promise<void> {
 
   const registration = await navigator.serviceWorker.ready; // wait for an active SW
   const existing = await registration.pushManager.getSubscription();
-  if (existing) return; // already subscribed -> idempotent no-op
+  if (existing) {
+    // Re-register it: an earlier attempt may have subscribed the browser but failed to reach
+    // the server (for example without the dashboard token). The server upserts by endpoint.
+    await fetch("/api/push/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify(existing.toJSON()),
+    });
+    return;
+  }
 
   // Fetch the server's VAPID public key and decode it for `applicationServerKey`.
-  const res = await fetch("/api/push/vapid-public-key");
+  const res = await fetch("/api/push/vapid-public-key", { headers: authHeaders() });
   const { publicKey } = await res.json();
 
   const subscription = await registration.pushManager.subscribe({
@@ -273,7 +290,7 @@ export async function subscribeToPush(): Promise<void> {
   // Register the endpoint + keys with the backend so it can push to this browser.
   await fetch("/api/push/subscribe", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(subscription.toJSON()), // { endpoint, keys: { p256dh, auth } }
   });
 }
@@ -303,7 +320,17 @@ export async function unsubscribeFromPush(): Promise<void> {
   // Tell the backend to forget this endpoint so it stops attempting deliveries.
   await fetch("/api/push/subscribe", {
     method: "DELETE",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({ endpoint }),
   });
+}
+
+/**
+ * Whether this browser has a push subscription. False without Service Worker or Push support.
+ * @returns true when subscribed.
+ */
+export async function isPushSubscribed(): Promise<boolean> {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return false;
+  const registration = await navigator.serviceWorker.ready;
+  return (await registration.pushManager.getSubscription()) !== null;
 }

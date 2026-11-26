@@ -171,8 +171,22 @@ import "@fontsource/inter/latin-700.css";
 import "@fontsource/jetbrains-mono/latin-400.css";
 import "@fontsource/jetbrains-mono/latin-500.css";
 import App from "./App";
+import { resumeOutbox } from "./lib/outbox";
 import "./i18n";
 import "./index.css";
+
+// Pairing link: opening `/#token=<dashboard token>` once saves the token in this
+// browser (where lib/api.ts reads it) and strips it from the address bar. The
+// token sits in the fragment, so it is never sent to the server or its logs.
+try {
+  const m = window.location.hash.match(/^#token=([A-Za-z0-9._~-]+)$/);
+  if (m && m[1]) {
+    localStorage.setItem("dashboard_token", m[1]);
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+} catch {
+  /* storage blocked: the dashboard behaves as before */
+}
 
 if ("serviceWorker" in navigator) {
   // Detect whether the page is already controlled by an SW *before* we
@@ -202,6 +216,7 @@ if ("serviceWorker" in navigator) {
 const root = document.getElementById("root");
 if (!root) throw new Error("Root element not found");
 
+resumeOutbox();
 createRoot(root).render(
   <StrictMode>
     <App />

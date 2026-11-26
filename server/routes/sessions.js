@@ -239,9 +239,13 @@ function classifyTranscriptSender(entry, isSubagentFile) {
 
   // Harness injections that masquerade as a user line.
   if (entry.isMeta === true) return "system";
+  // The summary Claude Code writes when it compacts the conversation.
+  if (entry.isCompactSummary === true) return "system";
   if (lead.startsWith("<task-notification>") || lead.startsWith("<task-notification ")) {
     return "system";
   }
+  // A scheduled job typed into the session by the dashboard, not by the person.
+  if (/^(?:<pasted_content[^>]*>\s*)?<scheduled-job /.test(lead)) return "system";
   // Background-task event banner ("[SYSTEM NOTIFICATION - NOT USER INPUT] …")
   // that newer harness builds prefix ahead of the <task-notification> payload.
   if (lead.startsWith("[SYSTEM NOTIFICATION")) return "system";
@@ -548,7 +552,9 @@ router.get("/:id", (req, res) => {
     }
     return { ...w, phases, progress };
   });
-  res.json({ session, agents, events, workflows });
+  // `?events=0`: the caller pages events itself (Session Detail does), so leave the feed
+  // out of the response. It is still used above for the task snapshot.
+  res.json({ session, agents, events: req.query.events === "0" ? [] : events, workflows });
 });
 
 /**

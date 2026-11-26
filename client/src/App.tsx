@@ -225,26 +225,42 @@
  * ============================================================================= */
 
 import { BrowserRouter, Routes, Route, useLocation } from "react-router";
-import { useCallback } from "react";
+import { lazy, useCallback } from "react";
 import { Layout } from "./components/Layout";
 import { DocumentTitle } from "./components/DocumentTitle";
+import { PresencePing } from "./components/PresencePing";
 import { SplashScreen } from "./components/SplashScreen";
-import { Dashboard } from "./pages/Dashboard";
-import { KanbanBoard } from "./pages/KanbanBoard";
-import { Sessions } from "./pages/Sessions";
-import { SessionDetail } from "./pages/SessionDetail";
-import { ActivityFeed } from "./pages/ActivityFeed";
-import { Analytics } from "./pages/Analytics";
-import { Workflows } from "./pages/Workflows";
-import { Settings } from "./pages/Settings";
-import { CcConfig } from "./pages/CcConfig";
-import { Run } from "./pages/Run";
+import { Board } from "./pages/Board";
+import { LEAN } from "./lib/lean";
 import { NotFound } from "./pages/NotFound";
 import { useWebSocket } from "./hooks/useWebSocket";
 import { useNotifications } from "./hooks/useNotifications";
 import { useSoundCues } from "./hooks/useSoundCues";
 import { eventBus } from "./lib/eventBus";
 import type { WSMessage } from "./lib/types";
+
+// Pages other than the Board load on demand (each its own chunk, cached after first use), so a
+// phone downloads and parses a much smaller bundle before the first screen. The Suspense
+// boundary lives in Layout around the routed outlet.
+const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
+const KanbanBoard = lazy(() =>
+  import("./pages/KanbanBoard").then((m) => ({ default: m.KanbanBoard }))
+);
+const Sessions = lazy(() => import("./pages/Sessions").then((m) => ({ default: m.Sessions })));
+const SessionDetail = lazy(() =>
+  import("./pages/SessionDetail").then((m) => ({ default: m.SessionDetail }))
+);
+const ActivityFeed = lazy(() =>
+  import("./pages/ActivityFeed").then((m) => ({ default: m.ActivityFeed }))
+);
+const Analytics = lazy(() => import("./pages/Analytics").then((m) => ({ default: m.Analytics })));
+const Workflows = lazy(() => import("./pages/Workflows").then((m) => ({ default: m.Workflows })));
+const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
+const CcConfig = lazy(() => import("./pages/CcConfig").then((m) => ({ default: m.CcConfig })));
+const Jobs = lazy(() => import("./pages/Jobs").then((m) => ({ default: m.Jobs })));
+const JobPage = lazy(() => import("./pages/JobPage").then((m) => ({ default: m.JobPage })));
+const NewTask = lazy(() => import("./pages/NewTask").then((m) => ({ default: m.NewTask })));
+const Run = lazy(() => import("./pages/Run").then((m) => ({ default: m.Run })));
 
 /**
  * API reference pages are served by Express, not the React dashboard. Keep
@@ -261,7 +277,7 @@ export function shouldShowOnboarding(pathname: string): boolean {
 /** Renders first-run onboarding only on dashboard routes. */
 function DashboardOnboarding() {
   const { pathname } = useLocation();
-  return shouldShowOnboarding(pathname) ? <SplashScreen /> : null;
+  return !LEAN && shouldShowOnboarding(pathname) ? <SplashScreen /> : null;
 }
 
 /**
@@ -282,9 +298,10 @@ export default function App() {
     <BrowserRouter>
       <DashboardOnboarding />
       <DocumentTitle />
+      <PresencePing />
       <Routes>
         <Route element={<Layout wsConnected={connected} />}>
-          <Route index element={<Dashboard />} />
+          <Route index element={LEAN ? <Board /> : <Dashboard />} />
           <Route path="kanban" element={<KanbanBoard />} />
           <Route path="sessions" element={<Sessions />} />
           <Route path="sessions/:id" element={<SessionDetail />} />
@@ -293,6 +310,9 @@ export default function App() {
           <Route path="workflows" element={<Workflows />} />
           <Route path="cc-config" element={<CcConfig />} />
           <Route path="run" element={<Run />} />
+          <Route path="new" element={<NewTask />} />
+          <Route path="jobs" element={<Jobs />} />
+          <Route path="jobs/:id" element={<JobPage />} />
           <Route path="settings" element={<Settings />} />
           <Route path="*" element={<NotFound />} />
         </Route>

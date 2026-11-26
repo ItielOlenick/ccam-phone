@@ -83,7 +83,7 @@ function showNativeNotificationIfElectron(title, body) {
  * Returns `{ native, pushed, failed }` so the caller can surface what actually
  * happened in its API response — silent failures stop looking like success.
  */
-async function sendPushToAll(db, title, body) {
+async function sendPushToAll(db, title, body, extra = {}) {
   const native = showNativeNotificationIfElectron(title, body);
 
   const subscriptions = db.prepare("SELECT * FROM push_subscriptions").all();
@@ -99,6 +99,9 @@ async function sendPushToAll(db, title, body) {
       "https://raw.githubusercontent.com/hoangsonww/Claude-Code-Agent-Monitor/main/client/public/favicon.ico",
     silent: false,
     sound: "default",
+    // Optional: `url` opens on click (sw.js), `tag` replaces an earlier push with the same tag.
+    ...(extra.tag ? { tag: extra.tag, renotify: true } : {}),
+    ...(extra.url ? { data: { url: extra.url } } : {}),
   });
   const results = await Promise.allSettled(
     subscriptions.map((sub) =>

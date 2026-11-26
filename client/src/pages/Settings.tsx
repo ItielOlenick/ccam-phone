@@ -349,6 +349,8 @@ import { fmt, fmtCostFull, getCurrentLocale } from "../lib/format";
 import { CostCoverage } from "../components/CostCoverage";
 import { subscribeToPush, unsubscribeFromPush } from "../lib/push";
 import { Tip } from "../components/Tip";
+import { TaskDefaults } from "../components/TaskDefaults";
+import { LEAN } from "../lib/lean";
 import { ImportHistory } from "../components/ImportHistory";
 import { RemoteSources } from "../components/RemoteSources";
 import { Skeleton } from "../components/Skeleton";
@@ -2507,6 +2509,8 @@ export function Settings() {
           </button>
         </div>
       </div>
+
+      {LEAN && <TaskDefaults />}
 
       {/* In-page section navigation - Settings is dense, so this TOC jumps to
           and scroll-spies each section. */}

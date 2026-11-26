@@ -279,6 +279,7 @@ import { eventBus } from "../lib/eventBus";
 import type { UpdateStatusPayload, WSMessage } from "../lib/types";
 import { Select } from "./Select";
 import { UPDATE_CHECK_EVENT } from "../lib/appEvents";
+import { LEAN } from "../lib/lean";
 
 /**
  * Type guard for an `update_status` WebSocket payload.
@@ -291,7 +292,7 @@ function isUpdatePayload(x: unknown): x is UpdateStatusPayload {
 }
 
 /** Primary navigation entries in sidebar order: route, icon, and translation key. */
-const NAV_KEYS = [
+const FULL_NAV_KEYS = [
   { to: "/", icon: LayoutDashboard, key: "nav:dashboard" },
   { to: "/kanban", icon: Columns3, key: "nav:agentBoard" },
   { to: "/sessions", icon: FolderOpen, key: "nav:sessions" },
@@ -316,6 +317,15 @@ const RECENT_EVENTS_CAP = 8;
 const SUPPORTED_LANGUAGES = ["en", "zh", "vi", "ko", "es"] as const;
 /** One supported UI language code. */
 type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
+/** Lean mode (VITE_CCAM_LEAN=1): only Board, New task, Jobs, Sessions and Settings. */
+const NAV_KEYS = LEAN
+  ? [
+      { to: "/", icon: Columns3, key: "nav:board" },
+      { to: "/new", icon: Play, key: "nav:newTask" },
+      { to: "/jobs", icon: Clock, key: "nav:jobs" },
+      ...FULL_NAV_KEYS.filter((n) => ["/sessions", "/settings"].includes(n.to)),
+    ]
+  : FULL_NAV_KEYS;
 
 /** Width of the language menu opened from the collapsed rail, in pixels. */
 const COLLAPSED_LANGUAGE_MENU_WIDTH = 240;
@@ -917,55 +927,59 @@ export function Sidebar({ wsConnected, collapsed, onToggle }: SidebarProps) {
         )}
       </div>
 
-      {/* Language controls */}
-      <div className="px-2 pb-2 flex-shrink-0">
-        {collapsed ? (
-          <CollapsedLanguagePicker
-            value={currentLanguage}
-            options={languageOptions}
-            label={t("nav:language")}
-            onChange={changeLanguage}
-          />
-        ) : (
-          <div className="rounded-lg border border-border bg-surface-2 p-2">
-            <p className="px-1 text-[10px] font-semibold uppercase tracking-wider text-gray-500">
-              {t("nav:language")}
-            </p>
-            <div className="mt-2">
-              <Select<SupportedLanguage>
+      {!LEAN && (
+        <>
+          {/* Language controls */}
+          <div className="px-2 pb-2 flex-shrink-0">
+            {collapsed ? (
+              <CollapsedLanguagePicker
                 value={currentLanguage}
-                onChange={changeLanguage}
                 options={languageOptions}
+                label={t("nav:language")}
+                onChange={changeLanguage}
               />
-            </div>
+            ) : (
+              <div className="rounded-lg border border-border bg-surface-2 p-2">
+                <p className="px-1 text-[10px] font-semibold uppercase tracking-wider text-gray-500">
+                  {t("nav:language")}
+                </p>
+                <div className="mt-2">
+                  <Select<SupportedLanguage>
+                    value={currentLanguage}
+                    onChange={changeLanguage}
+                    options={languageOptions}
+                  />
+                </div>
+              </div>
+            )}
           </div>
-        )}
-      </div>
 
-      {/* Collapse toggle */}
-      <div className="px-2 py-2 flex-shrink-0">
-        <button
-          onClick={onToggle}
-          className={`w-full h-10 rounded-lg border border-border bg-surface-2 transition-colors ${
-            collapsed
-              ? "flex items-center justify-center text-gray-400 hover:text-gray-200 hover:bg-surface-3"
-              : "flex items-center gap-2.5 px-3 text-gray-300 hover:text-gray-100 hover:bg-surface-3"
-          }`}
-          title={collapsed ? t("nav:expand") : t("nav:collapse")}
-          aria-label={collapsed ? t("nav:expand") : t("nav:collapse")}
-        >
-          {collapsed ? (
-            <PanelLeftOpen className="w-4 h-4 flex-shrink-0" />
-          ) : (
-            <>
-              <PanelLeftClose className="w-4 h-4 flex-shrink-0" />
-              <span className="text-[11px] font-semibold uppercase tracking-wide">
-                {t("nav:collapseShort")}
-              </span>
-            </>
-          )}
-        </button>
-      </div>
+          {/* Collapse toggle */}
+          <div className="px-2 py-2 flex-shrink-0">
+            <button
+              onClick={onToggle}
+              className={`w-full h-10 rounded-lg border border-border bg-surface-2 transition-colors ${
+                collapsed
+                  ? "flex items-center justify-center text-gray-400 hover:text-gray-200 hover:bg-surface-3"
+                  : "flex items-center gap-2.5 px-3 text-gray-300 hover:text-gray-100 hover:bg-surface-3"
+              }`}
+              title={collapsed ? t("nav:expand") : t("nav:collapse")}
+              aria-label={collapsed ? t("nav:expand") : t("nav:collapse")}
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="w-4 h-4 flex-shrink-0" />
+              ) : (
+                <>
+                  <PanelLeftClose className="w-4 h-4 flex-shrink-0" />
+                  <span className="text-[11px] font-semibold uppercase tracking-wide">
+                    {t("nav:collapseShort")}
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+        </>
+      )}
 
       {/* Footer */}
       <div
@@ -1006,103 +1020,110 @@ export function Sidebar({ wsConnected, collapsed, onToggle }: SidebarProps) {
             )}
           </div>
         </button>
-        {collapsed ? (
-          <button
-            type="button"
-            onClick={onCheckUpdates}
-            disabled={checking}
-            title={checkTitle}
-            aria-label={checkTitle}
-            className={`relative w-8 h-8 mx-auto flex items-center justify-center rounded-lg border bg-surface-2 transition-colors disabled:opacity-60 ${
-              updateAvailable
-                ? "border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10"
-                : checkError
-                  ? "border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
-                  : "border-border text-gray-400 hover:text-gray-200 hover:bg-surface-3"
-            }`}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${checking ? "animate-spin" : ""}`} aria-hidden />
-            {updateAvailable && !checking && (
-              <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-400" />
+        {!LEAN && (
+          <>
+            {collapsed ? (
+              <button
+                type="button"
+                onClick={onCheckUpdates}
+                disabled={checking}
+                title={checkTitle}
+                aria-label={checkTitle}
+                className={`relative w-8 h-8 mx-auto flex items-center justify-center rounded-lg border bg-surface-2 transition-colors disabled:opacity-60 ${
+                  updateAvailable
+                    ? "border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10"
+                    : checkError
+                      ? "border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                      : "border-border text-gray-400 hover:text-gray-200 hover:bg-surface-3"
+                }`}
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${checking ? "animate-spin" : ""}`}
+                  aria-hidden
+                />
+                {updateAvailable && !checking && (
+                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onCheckUpdates}
+                disabled={checking}
+                title={checkTitle}
+                className={`w-full rounded-lg border bg-surface-2 px-2.5 py-2 text-xs transition-colors disabled:opacity-60 flex items-center justify-between gap-2 ${
+                  updateAvailable
+                    ? "border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10"
+                    : checkError
+                      ? "border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                      : "border-border text-gray-300 hover:text-gray-100 hover:bg-surface-3"
+                }`}
+              >
+                <span className="inline-flex items-center gap-2 truncate">
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 flex-shrink-0 ${checking ? "animate-spin" : ""}`}
+                    aria-hidden
+                  />
+                  <span className="font-medium truncate">{checkTitle}</span>
+                </span>
+                {updateAvailable && !checking && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0" />
+                )}
+              </button>
             )}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onCheckUpdates}
-            disabled={checking}
-            title={checkTitle}
-            className={`w-full rounded-lg border bg-surface-2 px-2.5 py-2 text-xs transition-colors disabled:opacity-60 flex items-center justify-between gap-2 ${
-              updateAvailable
-                ? "border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10"
-                : checkError
-                  ? "border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
-                  : "border-border text-gray-300 hover:text-gray-100 hover:bg-surface-3"
-            }`}
-          >
-            <span className="inline-flex items-center gap-2 truncate">
-              <RefreshCw
-                className={`w-3.5 h-3.5 flex-shrink-0 ${checking ? "animate-spin" : ""}`}
-                aria-hidden
-              />
-              <span className="font-medium truncate">{checkTitle}</span>
-            </span>
-            {updateAvailable && !checking && (
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0" />
+            {!collapsed && (
+              <div className="space-y-1.5">
+                <a
+                  href="https://github.com/hoangsonww"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-xs text-gray-300 hover:text-gray-200 hover:bg-surface-3 hover:border-border transition-colors"
+                  title={t("nav:github")}
+                >
+                  <span className="w-6 h-6 rounded-md bg-surface-3 flex items-center justify-center">
+                    <Github className="w-3.5 h-3.5 flex-shrink-0" />
+                  </span>
+                  <span className="font-medium">{t("nav:github")}</span>
+                </a>
+                <a
+                  href="https://sonnguyenhoang.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-xs text-gray-300 hover:text-gray-200 hover:bg-surface-3 hover:border-border transition-colors"
+                  title={websiteLabel}
+                >
+                  <span className="w-6 h-6 rounded-md bg-surface-3 flex items-center justify-center">
+                    <Globe className="w-3.5 h-3.5 flex-shrink-0" />
+                  </span>
+                  <span className="font-medium text-gray-300 truncate">{websiteLabel}</span>
+                </a>
+              </div>
             )}
-          </button>
-        )}
-        {!collapsed && (
-          <div className="space-y-1.5">
-            <a
-              href="https://github.com/hoangsonww"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group flex items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-xs text-gray-300 hover:text-gray-200 hover:bg-surface-3 hover:border-border transition-colors"
-              title={t("nav:github")}
-            >
-              <span className="w-6 h-6 rounded-md bg-surface-3 flex items-center justify-center">
-                <Github className="w-3.5 h-3.5 flex-shrink-0" />
-              </span>
-              <span className="font-medium">{t("nav:github")}</span>
-            </a>
-            <a
-              href="https://sonnguyenhoang.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group flex items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-xs text-gray-300 hover:text-gray-200 hover:bg-surface-3 hover:border-border transition-colors"
-              title={websiteLabel}
-            >
-              <span className="w-6 h-6 rounded-md bg-surface-3 flex items-center justify-center">
-                <Globe className="w-3.5 h-3.5 flex-shrink-0" />
-              </span>
-              <span className="font-medium text-gray-300 truncate">{websiteLabel}</span>
-            </a>
-          </div>
-        )}
-        {collapsed && (
-          <div className="flex flex-col items-center gap-2 pt-0.5">
-            <a
-              href="https://github.com/hoangsonww"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-8 h-8 rounded-md border border-transparent flex items-center justify-center text-gray-400 hover:text-gray-300 hover:bg-surface-3 hover:border-border transition-colors"
-              title={t("nav:github")}
-              aria-label={t("nav:github")}
-            >
-              <Github className="w-3.5 h-3.5" />
-            </a>
-            <a
-              href="https://sonnguyenhoang.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-8 h-8 rounded-md border border-transparent flex items-center justify-center text-gray-400 hover:text-gray-300 hover:bg-surface-3 hover:border-border transition-colors"
-              title={websiteLabel}
-              aria-label={websiteLabel}
-            >
-              <Globe className="w-3.5 h-3.5" />
-            </a>
-          </div>
+            {collapsed && (
+              <div className="flex flex-col items-center gap-2 pt-0.5">
+                <a
+                  href="https://github.com/hoangsonww"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-8 h-8 rounded-md border border-transparent flex items-center justify-center text-gray-400 hover:text-gray-300 hover:bg-surface-3 hover:border-border transition-colors"
+                  title={t("nav:github")}
+                  aria-label={t("nav:github")}
+                >
+                  <Github className="w-3.5 h-3.5" />
+                </a>
+                <a
+                  href="https://sonnguyenhoang.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-8 h-8 rounded-md border border-transparent flex items-center justify-center text-gray-400 hover:text-gray-300 hover:bg-surface-3 hover:border-border transition-colors"
+                  title={websiteLabel}
+                  aria-label={websiteLabel}
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            )}
+          </>
         )}
       </div>
 

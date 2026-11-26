@@ -562,6 +562,8 @@ export const PAGE_COMMANDS: {
   { to: "/workflows", icon: Workflow, navKey: "nav:workflows" },
   { to: "/cc-config", icon: Boxes, navKey: "nav:ccConfig" },
   { to: "/run", icon: Play, navKey: "nav:run" },
+  { to: "/new", icon: Play, navKey: "nav:newTask" },
+  { to: "/jobs", icon: Clock, navKey: "nav:jobs" },
   { to: "/settings", icon: SettingsIcon, navKey: "nav:settings" },
 ];
 

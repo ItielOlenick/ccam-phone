@@ -1,0 +1,304 @@
+/**
+ * @file SessionReply.model.test.tsx
+ * @description Tests for picking a model and a thinking effort: on a live chat, on an ended one, and on the New task page.
+ * @author Son Nguyen <hoangson091104@gmail.com>
+ */
+
+import {
+  act,
+  cleanup as cleanupAll,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../lib/api";
+import type { Session } from "../../lib/types";
+import { NewTask } from "../../pages/NewTask";
+import { SessionReply } from "../SessionReply";
+
+vi.mock("../../lib/api", () => ({
+  api: {
+    defaults: { get: vi.fn(), set: vi.fn() },
+    run: { list: vi.fn(), cwds: vi.fn() },
+    jobs: { list: vi.fn(), timers: vi.fn() },
+    sessions: { list: vi.fn(), get: vi.fn() },
+    terminal: {
+      codeMode: vi.fn(),
+      get: vi.fn(),
+      model: vi.fn(),
+      effort: vi.fn(),
+      setEffort: vi.fn(),
+      spawn: vi.fn(),
+    },
+  },
+}));
+
+const base = {
+  id: "a",
+  name: "My task",
+  status: "active",
+  provider: "claude",
+  model: "claude-opus-5-5",
+  cwd: "/tmp",
+  started_at: new Date().toISOString(),
+  awaiting_input_since: new Date().toISOString(),
+  awaiting_reason: "stop",
+};
+const show = async (over: object = {}) => {
+  render(
+    <MemoryRouter>
+      <SessionReply session={{ ...base, ...over } as unknown as Session} />
+    </MemoryRouter>
+  );
+  await act(async () => {});
+};
+const button = (name: string) => screen.getByRole("button", { name });
+const chip = (kind: string, name: string) =>
+  within(screen.getByRole("group", { name: kind })).getByRole("button", { name });
+const click = (name: string) => act(async () => void fireEvent.click(button(name)));
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  localStorage.clear();
+  vi.mocked(api.run.list).mockResolvedValue({ items: [] } as never);
+  vi.mocked(api.run.cwds).mockResolvedValue({ items: [] });
+  vi.mocked(api.jobs.list).mockResolvedValue({ jobs: [] });
+  vi.mocked(api.jobs.timers).mockResolvedValue({ sessions: [] });
+  vi.mocked(api.terminal.get).mockResolvedValue({ pane: "%1", screen: "> " });
+  vi.mocked(api.terminal.effort).mockResolvedValue({ effort: "medium" });
+  vi.mocked(api.terminal.spawn).mockResolvedValue({ pane: "%2", sessionId: "a", ready: true });
+  vi.mocked(api.defaults.get).mockResolvedValue({ model: "", effort: "", codeMode: false });
+  vi.mocked(api.terminal.codeMode).mockResolvedValue({ codeMode: false });
+});
+
+describe("model of a live chat", () => {
+  it("shows the current one, switches this chat and says what Claude answered", async () => {
+    vi.mocked(api.terminal.model).mockResolvedValue({
+      ok: true,
+      message: "Set model to Sonnet 5.5",
+    });
+    await show();
+    expect(screen.queryByRole("button", { name: "Sonnet" })).toBeNull();
+    await click("Model");
+    expect(button("Opus")).toHaveAttribute("aria-pressed", "true");
+    await click("Sonnet");
+    expect(api.terminal.model).toHaveBeenCalledWith("a", "sonnet");
+    expect(screen.getByText("Set model to Sonnet 5.5")).toBeInTheDocument();
+    expect(button("Sonnet")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps the old one marked and shows why when the switch fails", async () => {
+    vi.mocked(api.terminal.model).mockRejectedValue(new Error("there is a draft in its input"));
+    await show();
+    await click("Model");
+    await click("Haiku");
+    expect(screen.getByText("there is a draft in its input")).toBeInTheDocument();
+    expect(button("Opus")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("can't switch while it works", async () => {
+    vi.mocked(api.terminal.get).mockResolvedValue({ pane: "%1", screen: "esc to interrupt" });
+    await show();
+    await click("Model");
+    expect(button("Sonnet")).toBeDisabled();
+  });
+
+  it("says it is the main agent's while a subagent is on screen, and still switches it", async () => {
+    vi.mocked(api.terminal.model).mockResolvedValue({ ok: true, message: "Set model to Haiku" });
+    render(
+      <MemoryRouter>
+        <SessionReply session={base as unknown as Session} viewingSubagent />
+      </MemoryRouter>
+    );
+    await act(async () => {});
+    await click("Main model");
+    expect(screen.getByText(/This is the main agent's model/)).toBeInTheDocument();
+    await click("Haiku");
+    expect(api.terminal.model).toHaveBeenCalledWith("a", "haiku");
+  });
+
+  it("has no button for Codex", async () => {
+    await show({ provider: "codex" });
+    expect(screen.queryByRole("button", { name: "Model" })).toBeNull();
+  });
+});
+
+describe("effort of a live chat", () => {
+  it("shows the current one, switches this chat and says what Claude answered", async () => {
+    vi.mocked(api.terminal.setEffort).mockResolvedValue({
+      ok: true,
+      message: "Set effort level to xhigh (this session only)",
+    });
+    await show();
+    await click("Model");
+    expect(api.terminal.effort).toHaveBeenCalledWith("a");
+    expect(button("Medium")).toHaveAttribute("aria-pressed", "true");
+    await click("xHigh");
+    expect(api.terminal.setEffort).toHaveBeenCalledWith("a", "xhigh");
+    expect(api.terminal.model).not.toHaveBeenCalled();
+    expect(screen.getByText("Set effort level to xhigh (this session only)")).toBeInTheDocument();
+    expect(button("xHigh")).toHaveAttribute("aria-pressed", "true");
+    expect(button("Medium")).toHaveAttribute("aria-pressed", "false");
+    expect(button("Opus")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps the old one marked and shows why when the switch fails", async () => {
+    vi.mocked(api.terminal.setEffort).mockRejectedValue(new Error("the session is working"));
+    await show();
+    await click("Model");
+    await click("Max");
+    expect(screen.getByText("the session is working")).toBeInTheDocument();
+    expect(button("Medium")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("marks none when it is not known, and can't switch while it works", async () => {
+    vi.mocked(api.terminal.effort).mockRejectedValue(new Error("HTTP 500"));
+    vi.mocked(api.terminal.get).mockResolvedValue({ pane: "%1", screen: "esc to interrupt" });
+    await show();
+    await click("Model");
+    for (const name of ["Low", "Medium", "High", "xHigh", "Max"]) {
+      expect(button(name)).toHaveAttribute("aria-pressed", "false");
+      expect(button(name)).toBeDisabled();
+    }
+  });
+});
+
+describe("model of an ended chat", () => {
+  const send = async () => {
+    fireEvent.change(screen.getByPlaceholderText("Continue this session…"), {
+      target: { value: "go on" },
+    });
+    await click("Send");
+  };
+
+  it("continues on the picked one", async () => {
+    await show({ status: "completed" });
+    await click("Model");
+    await click("Haiku");
+    expect(api.terminal.model).not.toHaveBeenCalled();
+    await send();
+    expect(api.terminal.spawn).toHaveBeenCalledWith(
+      expect.objectContaining({ resumeSessionId: "a", model: "haiku" })
+    );
+  });
+
+  it("continues with the picked effort", async () => {
+    await show({ status: "completed" });
+    await click("Model");
+    expect(chip("Effort", "Default")).toHaveAttribute("aria-pressed", "true");
+    await click("High");
+    expect(api.terminal.setEffort).not.toHaveBeenCalled();
+    await send();
+    const sent = vi.mocked(api.terminal.spawn).mock.calls[0]![0];
+    expect(sent).toMatchObject({ resumeSessionId: "a", effort: "high" });
+    expect(sent).not.toHaveProperty("model");
+  });
+
+  it("sends no model or effort unless one is picked", async () => {
+    await show({ status: "completed" });
+    await send();
+    expect(vi.mocked(api.terminal.spawn).mock.calls[0]![0]).not.toHaveProperty("model");
+    expect(vi.mocked(api.terminal.spawn).mock.calls[0]![0]).not.toHaveProperty("effort");
+  });
+});
+
+describe("model and effort of a new task", () => {
+  const open = async () => {
+    render(
+      <MemoryRouter
+        initialEntries={[{ pathname: "/new", state: { prompt: "do it", cwd: "/tmp" } }]}
+      >
+        <NewTask />
+      </MemoryRouter>
+    );
+    await act(async () => {});
+  };
+
+  it("is Claude's default unless picked", async () => {
+    await open();
+    expect(chip("Model", "Default")).toHaveAttribute("aria-pressed", "true");
+    expect(chip("Effort", "Default")).toHaveAttribute("aria-pressed", "true");
+    await click("Start");
+    expect(vi.mocked(api.terminal.spawn).mock.calls[0]![0]).not.toHaveProperty("model");
+    expect(vi.mocked(api.terminal.spawn).mock.calls[0]![0]).not.toHaveProperty("effort");
+  });
+
+  it("is the picked one, and is dropped for Codex", async () => {
+    await open();
+    await click("Fable");
+    await click("Max");
+    await click("Codex");
+    expect(screen.queryByRole("button", { name: "Fable" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
+    await click("Start");
+    expect(vi.mocked(api.terminal.spawn).mock.calls[0]![0]).not.toHaveProperty("model");
+    expect(vi.mocked(api.terminal.spawn).mock.calls[0]![0]).not.toHaveProperty("effort");
+  });
+
+  it("is sent when picked", async () => {
+    await open();
+    await click("Fable");
+    await click("xHigh");
+    await click("Start");
+    expect(api.terminal.spawn).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "claude", model: "fable", effort: "xhigh" })
+    );
+  });
+});
+
+describe("Code Mode", () => {
+  const openNew = async () => {
+    render(
+      <MemoryRouter
+        initialEntries={[{ pathname: "/new", state: { prompt: "do it", cwd: "/tmp" } }]}
+      >
+        <NewTask />
+      </MemoryRouter>
+    );
+    await act(async () => {});
+  };
+
+  it("a new task starts from the dashboard's defaults", async () => {
+    vi.mocked(api.defaults.get).mockResolvedValue({
+      model: "sonnet",
+      effort: "high",
+      codeMode: true,
+    });
+    await openNew();
+    expect(chip("Model", "Sonnet")).toHaveAttribute("aria-pressed", "true");
+    expect(chip("Effort", "High")).toHaveAttribute("aria-pressed", "true");
+    expect(chip("Code Mode", "On")).toHaveAttribute("aria-pressed", "true");
+    await click("Start");
+    expect(api.terminal.spawn).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "sonnet", effort: "high", codeMode: true })
+    );
+  });
+
+  it("is off unless picked, sent when picked, and not sent for Codex", async () => {
+    await openNew();
+    expect(chip("Code Mode", "Off")).toHaveAttribute("aria-pressed", "true");
+    await act(async () => void fireEvent.click(chip("Code Mode", "On")));
+    await click("Start");
+    expect(api.terminal.spawn).toHaveBeenLastCalledWith(
+      expect.objectContaining({ provider: "claude", codeMode: true })
+    );
+    cleanupAll();
+    await openNew();
+    await click("Codex");
+    expect(screen.queryByRole("group", { name: "Code Mode" })).toBeNull();
+    await click("Start");
+    expect(vi.mocked(api.terminal.spawn).mock.lastCall![0]).not.toHaveProperty("codeMode");
+  });
+
+  it("a chat shows the mode it started with, which can't be changed", async () => {
+    vi.mocked(api.terminal.codeMode).mockResolvedValue({ codeMode: true });
+    await show({ status: "completed" });
+    await click("Model");
+    expect(api.terminal.codeMode).toHaveBeenCalledWith("a");
+    expect(chip("Code Mode", "On")).toHaveAttribute("aria-pressed", "true");
+    expect(chip("Code Mode", "Off")).toBeDisabled();
+  });
+});

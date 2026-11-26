@@ -261,6 +261,8 @@ import {
   type ReactNode,
 } from "react";
 import { Link, useParams, useNavigate } from "react-router";
+import { SessionReply } from "../components/SessionReply";
+import { LEAN } from "../lib/lean";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
@@ -292,7 +294,7 @@ import { useDataScope } from "../lib/dataScope";
 import { AgentCard } from "../components/AgentCard";
 import { SessionOverview } from "../components/SessionOverview";
 import { TodoProgressPanel } from "../components/TodoProgressPanel";
-import { ConversationView } from "../components/conversation/ConversationView";
+import { ConversationView, type SubagentView } from "../components/conversation/ConversationView";
 import { SessionStatusBadge, AgentStatusBadge, REASON_ICONS } from "../components/StatusBadge";
 import { CopyButton } from "../components/event-views/primitives";
 import {
@@ -397,7 +399,7 @@ export function SessionDetail() {
   });
   // URL-backed so a link can point at a session's conversation or timeline
   // directly, not just at the session.
-  const [activeTab, setActiveTab] = useUrlTab(DETAIL_TABS, "agents");
+  const [activeTab, setActiveTab] = useUrlTab(DETAIL_TABS, LEAN ? "conversation" : "agents");
   // Keep tabs mounted once visited so switching between them doesn't unmount/
   // remount their subtrees (which causes a perceptible flash on click).
   const [visitedTabs, setVisitedTabs] = useState<Set<DetailTab>>(() => new Set(["agents"]));
@@ -406,6 +408,8 @@ export function SessionDetail() {
   }, [activeTab]);
   const [transcripts, setTranscripts] = useState<TranscriptInfo[]>([]);
   const [pendingTranscriptId, setPendingTranscriptId] = useState<string | null>(null);
+  /** The subagent open in the Conversation tab, if any. */
+  const [subagentView, setSubagentView] = useState<SubagentView | null>(null);
   const [transcriptNotFound, setTranscriptNotFound] = useState(false);
   const notFoundTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [expandedEvents, setExpandedEvents] = useState<Set<number>>(() => new Set());
@@ -487,7 +491,7 @@ export function SessionDetail() {
     const sequence = ++loadSequenceRef.current;
     try {
       const [data, costData] = await Promise.all([
-        api.sessions.get(requestedId),
+        api.sessions.get(requestedId, { events: false }),
         api.pricing.sessionCost(requestedId).catch(() => null),
       ]);
       if (sequence !== loadSequenceRef.current || routeIdRef.current !== requestedId) return;
@@ -714,6 +718,20 @@ export function SessionDetail() {
   }, [events]);
 
   /** Load the first batch of events for the current filters. */
+  // Coming back to the page (phone unlocked, app switched back): the live connection may have
+  // dropped while hidden, so reload instead of showing the state from before.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [load]);
+
   const loadEvents = useCallback(async () => {
     if (!eventApiParams) return;
     try {
@@ -897,6 +915,9 @@ export function SessionDetail() {
     );
   }
 
+  const viewedSubagent =
+    activeTab === "conversation" && subagentView?.sessionId === session.id ? subagentView : null;
+
   return (
     <div className="animate-fade-in space-y-8">
       {/* Header */}
@@ -920,9 +941,16 @@ export function SessionDetail() {
               <span title={session.id}>{session.id.slice(0, 16)}</span>
               <CopyButton text={session.id} />
             </span>
+            {viewedSubagent && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-gray-200 bg-surface-2 px-2 py-1 rounded">
+                <Cpu className="w-3 h-3 text-gray-500" />
+                This subagent: {formatModelName(viewedSubagent.model) ?? "…"}
+              </span>
+            )}
             {session.model && (
               <span className="inline-flex items-center gap-1.5 text-xs text-gray-400 bg-surface-2 px-2 py-1 rounded">
                 <Cpu className="w-3 h-3 text-gray-500" />
+                {viewedSubagent && "Main: "}
                 {formatModelName(session.model)}
               </span>
             )}
@@ -1383,7 +1411,11 @@ export function SessionDetail() {
 
       {visitedTabs.has("conversation") && (
         <div hidden={activeTab !== "conversation"}>
-          <ConversationView sessionId={session.id} initialTranscriptId={pendingTranscriptId} />
+          <ConversationView
+            sessionId={session.id}
+            initialTranscriptId={pendingTranscriptId}
+            onSubagentView={setSubagentView}
+          />
         </div>
       )}
 
@@ -1496,6 +1528,7 @@ export function SessionDetail() {
           )}
         </div>
       )}
+      {LEAN && <SessionReply session={session} viewingSubagent={viewedSubagent !== null} />}
     </div>
   );
 }

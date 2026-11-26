@@ -216,7 +216,13 @@ import {
   Pencil,
   Workflow,
   Cog,
+  Clock,
+  Layers,
+  Radio,
+  MessagesSquare,
 } from "lucide-react";
+import { Link } from "react-router";
+import { JOB_TONE, useLoadedJobs } from "../../lib/jobs";
 import type { TranscriptMessage, TranscriptContent, TranscriptSender } from "../../lib/types";
 
 /** Per-sender visual treatment for a transcript row. A JSONL `type:"user"` line
@@ -270,6 +276,9 @@ const SENDER_STYLES: Record<
 };
 import { ToolCallBlock } from "./ToolCallBlock";
 import { MarkdownContent } from "./MarkdownContent";
+import { ListenButton } from "../Speech";
+import { LEAN } from "../../lib/lean";
+import { retrySend, takeBack } from "../../lib/outbox";
 import { fmt, formatModelName } from "../../lib/format";
 import { parseTuiSegments, stripAnsi, hasTuiTags, type TuiSegment } from "./tuiSegments";
 
@@ -340,6 +349,163 @@ function isTaskNotification(text: string): boolean {
 }
 
 /**
+ * Detect a scheduled job's line, typed into the session by the dashboard.
+ *
+ * @param text - User message text.
+ * @returns True when the dashboard typed it for a scheduled job.
+ */
+function isScheduledJob(text: string): boolean {
+  return /^\s*(?:<pasted_content[^>]*>\s*)?<scheduled-job /.test(text);
+}
+
+/**
+ * One-line title for a task notification: its <summary> plus the latest <event> or <status>,
+ * e.g. `Monitor event: "Watch deploy" · 18:32:47 status=RESIZING`.
+ *
+ * @param text - Notification text.
+ * @returns The title, or "Background task update" when no summary is present.
+ */
+function taskNotificationTitle(text: string): string {
+  const tag = (name: string) =>
+    text
+      .match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1]
+      ?.replace(/\s+/g, " ")
+      .trim() || "";
+  // `Monitor event: "Watch deploy"` -> `Watch deploy`
+  const summary = tag("summary")
+    .replace(/^Monitor event:\s*/i, "")
+    .replace(/^"(.*)"$/, "$1");
+  const detail = tag("event") || tag("status");
+  return [summary, detail].filter(Boolean).join(" · ") || "Background task update";
+}
+
+/**
+ * Detect the summary Claude Code writes when it compacts the conversation.
+ *
+ * @param text - User message text.
+ * @returns True when it is a compaction summary.
+ */
+function isCompactionSummary(text: string): boolean {
+  // Claude Code may put a tag or a notice line before the sentence, so look near the start.
+  return /This session is being continued from a previous conversation/.test(text.slice(0, 1000));
+}
+
+/**
+ * Detect a message another Claude session sent to this one. Claude Code records it wrapped in a
+ * `<cross-session-message>` tag, after a one-line lead when the session was idle.
+ *
+ * @param text - User message text.
+ * @returns True when it is a message from another session.
+ */
+function isPeerMessage(text: string): boolean {
+  return /<cross-session-message\b/.test(text.slice(0, 300));
+}
+
+/**
+ * The sender's name and the words of a message from another session, without the tag and the
+ * handling notes Claude Code adds after it for the agent.
+ *
+ * @param text - Message text.
+ * @returns The sending session's name ("" when not given) and the message body.
+ */
+function peerMessage(text: string): { from: string; body: string } {
+  const open = text.match(/<cross-session-message\b([^>]*)>/);
+  const from = open?.[1]?.match(/\bfrom-name="([^"]*)"/)?.[1] || "";
+  const start = open ? (open.index ?? 0) + open[0].length : 0;
+  const end = text.indexOf("</cross-session-message>", start);
+  return { from, body: text.slice(start, end < 0 ? undefined : end).trim() };
+}
+
+/**
+ * The row where a scheduled job started in this conversation, in the jobs' color. Opens the job.
+ *
+ * @param props.text - The job's line.
+ * @returns The row.
+ */
+function JobNotice({ text }: { text: string }) {
+  const id = Number(text.match(/<scheduled-job id="(\d+)"/)?.[1]);
+  const job = useLoadedJobs().find((j) => j.id === id);
+  return (
+    <Link
+      to={`/jobs/${id}`}
+      className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs ${JOB_TONE.box} ${JOB_TONE.text}`}
+    >
+      <Clock className={`h-3.5 w-3.5 flex-shrink-0 ${JOB_TONE.icon}`} />
+      <span className="line-clamp-2 break-words">
+        Scheduled job {id} started here{job ? ` · ${job.title}` : ""}
+      </span>
+    </Link>
+  );
+}
+
+/**
+ * Folded one-line row for harness notices (background task updates, compaction summaries).
+ *
+ * @param text - Notice text.
+ * @param key - React key.
+ * @returns The collapsible row, or null when the text is not such a notice.
+ */
+function renderNotice(text: string, key: number): React.ReactNode {
+  if (isCompactionSummary(text))
+    return (
+      <CollapsibleBlock
+        key={key}
+        text={text}
+        icon={<Layers className="w-3.5 h-3.5 text-amber-400/70 flex-shrink-0" />}
+        title="Context compacted · summary of the earlier conversation"
+        borderClass="border-amber-500/20"
+        bgClass="bg-amber-500/5"
+        textClass="text-amber-300/80"
+      />
+    );
+  if (isScheduledJob(text)) return <JobNotice key={key} text={text} />;
+  if (isPeerMessage(text)) {
+    const { from, body } = peerMessage(text);
+    const first = body.split("\n")[0]?.trim() || "";
+    return (
+      <CollapsibleBlock
+        key={key}
+        text={body}
+        icon={<MessagesSquare className="w-3.5 h-3.5 text-teal-400/70 flex-shrink-0" />}
+        title={`Message from ${from ? `session ${from}` : "another session"}${first ? ` · ${first}` : ""}`}
+        wrap
+        borderClass="border-teal-500/20"
+        bgClass="bg-teal-500/5"
+        textClass="text-teal-300/80"
+      />
+    );
+  }
+  if (isTaskNotification(text))
+    return (
+      <CollapsibleBlock
+        key={key}
+        text={text}
+        icon={<Radio className="w-3.5 h-3.5 text-cyan-400/60 flex-shrink-0" />}
+        title={taskNotificationTitle(text)}
+        wrap
+        borderClass="border-cyan-500/20"
+        bgClass="bg-cyan-500/5"
+        textClass="text-cyan-400/80"
+      />
+    );
+  return null;
+}
+
+/**
+ * What can be read out of a message: the agent's own text, without its thinking and tools.
+ *
+ * @param msg - Transcript message.
+ * @returns The text, or "" for anything that is not an agent's reply.
+ */
+function spokenText(msg: TranscriptMessage): string {
+  if (msg.type !== "assistant") return "";
+  return msg.content
+    .map((c) => (c.type === "text" && c.text ? stripAnsi(c.text).trim() : ""))
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
  * Format a timestamp as compact local time (e.g. "14:23:01").
  *
  * @param iso - ISO timestamp.
@@ -351,6 +517,31 @@ function formatLocalTime(iso: string): string {
   } catch {
     return "";
   }
+}
+
+/** How far a message sent from the dashboard got, with what to do about one that did not go out. */
+function SendState({ msg }: { msg: TranscriptMessage }) {
+  if (msg.sendState !== "failed")
+    return (
+      <span className="ml-auto inline-flex items-center gap-1 text-[10px] text-gray-400">
+        <Clock className="h-3 w-3" /> {msg.sendState === "sending" ? "Sending…" : "Not read yet"}
+      </span>
+    );
+  const id = msg.pendingId ?? "";
+  const button = "rounded-md border border-border px-2 py-1 text-xs text-gray-200";
+  return (
+    <span className="flex w-full flex-wrap items-center gap-2 text-xs text-rose-400">
+      Not sent: {msg.sendError || "it failed"}.
+      {msg.canRetry && (
+        <button type="button" className={button} onClick={() => void retrySend(id)}>
+          Try again
+        </button>
+      )}
+      <button type="button" className={button} onClick={() => takeBack(id)}>
+        Put back in the box
+      </button>
+    </span>
+  );
 }
 
 /** Centered marker for a session rename (/rename, `claude -n`, picker Ctrl+R).
@@ -477,6 +668,7 @@ function CollapsibleBlock({
   borderClass,
   bgClass,
   textClass,
+  wrap = false,
 }: {
   /** Text inside the block. */
   text: string;
@@ -490,6 +682,8 @@ function CollapsibleBlock({
   bgClass: string;
   /** Text color class. */
   textClass: string;
+  /** Let the title wrap onto two lines instead of truncating to one. */
+  wrap?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -505,7 +699,9 @@ function CollapsibleBlock({
           <ChevronRight className="w-3.5 h-3.5 opacity-60 flex-shrink-0" />
         )}
         {icon}
-        <span className={`text-xs ${textClass} truncate`}>{title}</span>
+        <span className={`text-xs ${textClass} ${wrap ? "line-clamp-2 break-words" : "truncate"}`}>
+          {title}
+        </span>
       </button>
       {expanded && (
         <div className="border-t border-current/10 px-3 py-2">
@@ -553,6 +749,8 @@ export function MessageList({ messages, loading }: MessageListProps) {
     return map;
   }, [messages]);
 
+  const lastSpoken = LEAN ? messages.map((m) => !!spokenText(m)).lastIndexOf(true) : -1;
+
   return (
     <div className="space-y-3">
       {messages.map((msg, idx) => {
@@ -567,17 +765,41 @@ export function MessageList({ messages, loading }: MessageListProps) {
           return null;
         }
 
+        // Messages made only of harness notices (background task updates, compaction
+        // summaries) render as slim folded rows, without the sender header.
+        const noticeOnly =
+          msg.type === "user" &&
+          msg.content.length > 0 &&
+          msg.content.every(
+            (b) =>
+              b.type === "text" &&
+              !!b.text &&
+              (isTaskNotification(b.text) ||
+                isCompactionSummary(b.text) ||
+                isScheduledJob(b.text) ||
+                isPeerMessage(b.text))
+          );
+        if (noticeOnly) {
+          return (
+            <div key={idx} className="space-y-1 pl-11 pr-3">
+              {msg.content.map((b, bIdx) => renderNotice(b.text || "", bIdx))}
+            </div>
+          );
+        }
+
         const isAssistant = msg.type === "assistant";
         // The true sender (classified server-side) drives the label + styling.
         // Falls back to the coarse type for older payloads without `sender`.
         const sender: TranscriptSender = msg.sender ?? (isAssistant ? "assistant" : "user");
         const style = SENDER_STYLES[sender] ?? SENDER_STYLES.user;
         const SenderIcon = style.icon;
+        const spoken = LEAN ? spokenText(msg) : "";
 
         return (
           <div
             key={idx}
-            className={`relative flex gap-3 rounded-xl px-3 py-2.5 hover:bg-surface-2/30 transition-colors before:absolute before:left-0 before:top-3 before:bottom-3 before:w-0.5 before:rounded-full before:opacity-60 ${style.accentBar}`}
+            data-pending={msg.pending ? "true" : undefined}
+            className={`relative flex gap-3 rounded-xl px-3 py-2.5 hover:bg-surface-2/30 transition-colors before:absolute before:left-0 before:top-3 before:bottom-3 before:w-0.5 before:rounded-full before:opacity-60 ${style.accentBar}${msg.pending && msg.sendState !== "failed" ? " opacity-60" : ""}`}
           >
             {/* Avatar */}
             <div
@@ -605,30 +827,21 @@ export function MessageList({ messages, loading }: MessageListProps) {
                     <span className="text-orange-300/70">↑ {fmt(msg.usage.output_tokens)}</span>
                   </span>
                 )}
-                {msg.timestamp && (
+                {msg.pending && <SendState msg={msg} />}
+                {msg.timestamp && !msg.pending && (
                   <span className="text-[10px] text-gray-600 ml-auto font-mono">
                     {formatLocalTime(msg.timestamp)}
                   </span>
                 )}
+                {spoken && <ListenButton text={spoken} />}
               </div>
 
               {/* Content blocks */}
               {msg.content.map((block, bIdx) => {
                 if (block.type === "text" && block.text) {
-                  // Detect task notifications, collapsed by default
-                  if (isTaskNotification(block.text)) {
-                    return (
-                      <CollapsibleBlock
-                        key={bIdx}
-                        text={block.text}
-                        icon={<ScrollText className="w-3.5 h-3.5 text-cyan-400/60 flex-shrink-0" />}
-                        title="Task Notification"
-                        borderClass="border-cyan-500/20"
-                        bgClass="bg-cyan-500/5"
-                        textClass="text-cyan-400/80"
-                      />
-                    );
-                  }
+                  // Task notifications and compaction summaries, folded to one line
+                  const notice = renderNotice(block.text, bIdx);
+                  if (notice) return notice;
 
                   // Detect skill content, collapsed by default
                   if (isSkillContent(block.text)) {
@@ -725,6 +938,7 @@ export function MessageList({ messages, loading }: MessageListProps) {
                 // tool_result blocks rendered inside ToolCallBlock, skip standalone
                 return null;
               })}
+              {idx === lastSpoken && <ListenButton text={spoken} labeled />}
             </div>
           </div>
         );
