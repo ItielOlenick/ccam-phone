@@ -492,7 +492,8 @@ function renderNotice(text: string, key: number): React.ReactNode {
 }
 
 /**
- * What can be read out of a message: the agent's own text, without its thinking and tools.
+ * What can be read out of a message: the agent's own text and progress updates, without its
+ * hidden thinking and tools.
  *
  * @param msg - Transcript message.
  * @returns The text, or "" for anything that is not an agent's reply.
@@ -500,7 +501,11 @@ function renderNotice(text: string, key: number): React.ReactNode {
 function spokenText(msg: TranscriptMessage): string {
   if (msg.type !== "assistant") return "";
   return msg.content
-    .map((c) => (c.type === "text" && c.text ? stripAnsi(c.text).trim() : ""))
+    .map((c) =>
+      (c.type === "text" || (c.type === "thinking" && c.update)) && c.text
+        ? stripAnsi(c.text).trim()
+        : ""
+    )
     .filter(Boolean)
     .join("\n\n");
 }
@@ -881,10 +886,14 @@ export function MessageList({ messages, loading }: MessageListProps) {
 
                 if (block.type === "thinking" && block.text) {
                   const thinkKey = idx * 100 + bIdx;
-                  const isExpanded = expandedThinking.has(thinkKey);
+                  // A progress update the agent printed for the user starts open; the set
+                  // then holds the ones folded by hand. Hidden reasoning starts folded.
+                  const isUpdate = !!block.update;
+                  const isExpanded = expandedThinking.has(thinkKey) !== isUpdate;
                   return (
                     <div
                       key={bIdx}
+                      data-update={isUpdate ? "true" : undefined}
                       className="rounded-lg border border-amber-500/20 bg-amber-500/5 overflow-hidden"
                     >
                       <button
@@ -904,7 +913,9 @@ export function MessageList({ messages, loading }: MessageListProps) {
                           }`}
                         />
                         <Brain className="w-3.5 h-3.5 text-amber-400/80" />
-                        <span className="text-xs text-amber-200/90 font-medium">Thinking</span>
+                        <span className="text-xs text-amber-200/90 font-medium">
+                          {isUpdate ? "Update" : "Thinking"}
+                        </span>
                         {!isExpanded && (
                           <span className="text-[10px] text-amber-300/40 font-mono ml-auto">
                             {block.text.length.toLocaleString()} chars
@@ -913,7 +924,7 @@ export function MessageList({ messages, loading }: MessageListProps) {
                       </button>
                       {isExpanded && (
                         <div className="border-t border-amber-500/10 px-3 py-2 text-amber-100/80">
-                          <MarkdownContent text={block.text} dense />
+                          <MarkdownContent text={block.text} dense={!isUpdate} />
                         </div>
                       )}
                     </div>

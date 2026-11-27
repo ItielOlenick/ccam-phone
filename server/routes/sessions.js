@@ -1791,7 +1791,13 @@ router.get("/:id/transcript", async (req, res) => {
             if (block.type === "text" && block.text) {
               content.push({ type: "text", text: truncate(block.text, 10240) });
             } else if (block.type === "thinking" && block.thinking) {
-              content.push({ type: "thinking", text: truncate(block.thinking, 10240) });
+              // Claude Code 2.1.33x stores the progress updates it prints on screen
+              // ("● … · summary") as thinking blocks with text, on rows marked
+              // thinkingDisplay "updates"; real reasoning text is left empty there.
+              // `update` tells the client to show the block as a message.
+              const thinking = { type: "thinking", text: truncate(block.thinking, 10240) };
+              if (entry.thinkingDisplay === "updates") thinking.update = true;
+              content.push(thinking);
             } else if (block.type === "tool_use") {
               content.push({
                 type: "tool_use",
@@ -1833,6 +1839,40 @@ router.get("/:id/transcript", async (req, res) => {
       return message;
     }
 
+    // Rows that hold only tool calls or tool results do not count toward the
+    // page size: a Code Mode chat writes dozens of them between two things the
+    // agent says, so a page of `limit` rows of any kind could hold no message at
+    // all. `maxRows` still bounds the page.
+    const toolOnly = (m) =>
+      m.content.length > 0 &&
+      m.content.every((b) => b.type === "tool_use" || b.type === "tool_result");
+    const maxRows = limit * 6;
+    let counted = 0;
+    let dropped = false;
+    const pushForward = (m) => {
+      messages.push(m);
+      if (!toolOnly(m)) counted++;
+      return counted >= limit || messages.length >= maxRows;
+    };
+    const pushTail = (m) => {
+      messages.push(m);
+      if (!toolOnly(m)) counted++;
+      while (counted > limit || messages.length > maxRows) {
+        if (!toolOnly(messages.shift())) counted--;
+        dropped = true;
+      }
+    };
+
+    // A latest/older page starts at something said: the tool rows left over from
+    // the message before it go with that message's page.
+    const trimTailStart = () => {
+      if (counted === 0) return;
+      while (toolOnly(messages[0])) {
+        messages.shift();
+        dropped = true;
+      }
+    };
+
     if (afterLine !== null) {
       // Incremental mode: skip lines until after afterLine, collect up to limit, then stop
       let foundStart = false;
@@ -1855,8 +1895,7 @@ router.get("/:id/transcript", async (req, res) => {
         const message = parseMessage(entry, lineNum);
         if (!message) continue;
         total++;
-        messages.push(message);
-        if (messages.length >= limit) {
+        if (pushForward(message)) {
           // Check if there's at least one more valid message
           hasMore = true;
           rl.close();
@@ -1890,13 +1929,11 @@ router.get("/:id/transcript", async (req, res) => {
         const message = parseMessage(entry, lineNum);
         if (!message) continue;
         total++;
-        messages.push(message);
         // Sliding window: only keep the last `limit` messages
-        if (messages.length > limit) {
-          messages.shift();
-        }
+        pushTail(message);
       }
-      if (total > limit) hasMore = true;
+      trimTailStart();
+      if (dropped) hasMore = true;
     } else if (offset > 0) {
       // Legacy offset pagination: skip `offset` valid messages, then collect `limit`
       let skipped = 0;
@@ -1919,8 +1956,7 @@ router.get("/:id/transcript", async (req, res) => {
           skipped++;
           continue;
         }
-        messages.push(message);
-        if (messages.length >= limit) {
+        if (pushForward(message)) {
           hasMore = true; // assume more exist
           rl.close();
           rl.removeAllListeners();
@@ -1943,14 +1979,12 @@ router.get("/:id/transcript", async (req, res) => {
         const message = parseMessage(entry, lineNum);
         if (!message) continue;
         total++;
-        messages.push(message);
         // Sliding window: only keep the last `limit` messages in memory
-        if (messages.length > limit) {
-          messages.shift();
-        }
+        pushTail(message);
       }
       // If we shifted any messages out, there are more
-      hasMore = total > limit;
+      trimTailStart();
+      hasMore = dropped;
     }
 
     const lastLine = messages.length > 0 ? messages[messages.length - 1].line : 0;

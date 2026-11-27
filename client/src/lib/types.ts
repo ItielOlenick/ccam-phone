@@ -3043,6 +3043,9 @@ export interface TranscriptContent {
   type: "text" | "tool_use" | "tool_result" | "thinking" | "image";
   /** Present for "text"/"thinking" blocks: the rendered prose (or reasoning). */
   text?: string;
+  /** On a "thinking" block: true when it is a progress update the agent printed on
+   *  screen for the user (Claude Code's "· summary" lines), not hidden reasoning. */
+  update?: boolean;
   /** Present for "tool_use" blocks: the invoked tool's name. Example: `"Bash"`. */
   name?: string;
   /** Present for "tool_use"/"tool_result" blocks: correlates a result to its

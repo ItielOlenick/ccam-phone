@@ -250,6 +250,22 @@ function buildSummary(toolUse: TranscriptContent): string | null {
 }
 
 /**
+ * The agent's own words for what a tool call is for (the `description` it gives with Bash, Code
+ * Mode and subagent calls). Shown under the tool name whether the block is open or folded.
+ *
+ * @param toolUse - The tool call.
+ * @param summary - The header's one-line summary, so the same text is not shown twice.
+ * @returns The description, or null when there is none.
+ */
+function describeCall(toolUse: TranscriptContent, summary: string | null): string | null {
+  const input = toolUse.input;
+  if (!input || typeof input !== "object" || "_truncated" in input) return null;
+  const text = (input as Record<string, unknown>).description;
+  if (typeof text !== "string" || !text.trim() || text === summary) return null;
+  return text.trim();
+}
+
+/**
  * Render the input pane with tool-aware formatting.
  *
  * @param toolUse - The tool call.
@@ -282,14 +298,12 @@ function renderInput(toolUse: TranscriptContent) {
 
   // Bash: show the command with shell highlighting
   if (tool === "bash" && typeof obj.command === "string") {
-    return (
-      <div className="space-y-2">
-        <CodeBlock code={obj.command} lang="bash" label="Command" />
-        {typeof obj.description === "string" && (
-          <p className="text-xs text-gray-500 italic px-1">{obj.description}</p>
-        )}
-      </div>
-    );
+    return <CodeBlock code={obj.command} lang="bash" label="Command" />;
+  }
+
+  // Claude Code's Code Mode tool: a JavaScript snippet under `code`.
+  if (tool === "repl" && typeof obj.code === "string") {
+    return <CodeBlock code={obj.code} lang="javascript" label="Code" />;
   }
 
   // Write: render new content as code with the file path as the chrome label
@@ -423,6 +437,7 @@ export function ToolCallBlock({ toolUse, toolResult }: ToolCallBlockProps) {
   const isError = toolResult?.is_error;
   const hasResult = toolResult != null;
   const summary = buildSummary(toolUse);
+  const description = describeCall(toolUse, summary);
   const style = styleForTool(toolUse.name);
   const Icon = style.Icon;
 
@@ -474,6 +489,17 @@ export function ToolCallBlock({ toolUse, toolResult }: ToolCallBlockProps) {
           )}
         </span>
       </button>
+
+      {/* What the call is for, in the agent's words: visible without opening the block */}
+      {description && (
+        <p
+          data-tool-description="true"
+          onClick={() => setExpanded(!expanded)}
+          className="px-3 pb-2 -mt-0.5 pl-[2.375rem] text-xs text-gray-300 cursor-pointer"
+        >
+          {description}
+        </p>
+      )}
 
       {/* Expanded body */}
       {expanded && (

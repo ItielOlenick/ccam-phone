@@ -285,4 +285,66 @@ describe("MessageList — sender attribution", () => {
     expect(image).toHaveAttribute("src", "data:image/png;base64,AA==");
     expect(screen.getByText("Please review this contrast.")).toBeInTheDocument();
   });
+
+  it("shows an on-screen progress update open in its block and keeps plain thinking folded", () => {
+    const messages: TranscriptMessage[] = [
+      msg({
+        type: "assistant",
+        sender: "assistant",
+        content: [{ type: "thinking", text: "Build died; checking the logs.", update: true }],
+      }),
+      msg({
+        type: "assistant",
+        sender: "assistant",
+        content: [{ type: "thinking", text: "private reasoning" }],
+      }),
+    ];
+    render(<MessageList messages={messages} loading={false} />);
+
+    expect(screen.getByText("Build died; checking the logs.")).toBeInTheDocument();
+    expect(screen.queryByText("private reasoning")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Thinking")).toHaveLength(1);
+
+    // The update's block folds by hand, and the thinking block opens.
+    fireEvent.click(screen.getByText("Update"));
+    expect(screen.queryByText("Build died; checking the logs.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Thinking"));
+    expect(screen.getByText("private reasoning")).toBeInTheDocument();
+  });
+
+  it("shows a tool call's description under the tool name while the block is folded", () => {
+    const messages: TranscriptMessage[] = [
+      msg({
+        type: "assistant",
+        sender: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "t1",
+            name: "Bash",
+            input: { command: "npm run build", description: "Build the client" },
+          },
+          {
+            type: "tool_use",
+            id: "t2",
+            name: "REPL",
+            input: { code: "await file('a.md').text()", description: "Read the handoff file" },
+          },
+          { type: "tool_use", id: "t3", name: "Read", input: { file_path: "/tmp/a.md" } },
+        ],
+      }),
+    ];
+    const { container } = render(<MessageList messages={messages} loading={false} />);
+
+    expect(screen.getByText("Build the client")).toBeInTheDocument();
+    expect(screen.getByText("Read the handoff file")).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-tool-description="true"]')).toHaveLength(2);
+    // Folded: the command shows only in the one-line header, not as a code pane.
+    expect(screen.queryByText("Command")).not.toBeInTheDocument();
+
+    // Open, the description stays where it was and is not repeated in the body.
+    fireEvent.click(screen.getByText("Build the client"));
+    expect(screen.getByText("Command")).toBeInTheDocument();
+    expect(screen.getAllByText("Build the client")).toHaveLength(1);
+  });
 });

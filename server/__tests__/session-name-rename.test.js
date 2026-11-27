@@ -492,3 +492,93 @@ describe("GET /:id/transcript — mid-turn queued user messages (attachment/queu
     assert.equal(bySnippet("and update the docs").sender, "user");
   });
 });
+
+describe("GET /:id/transcript — progress updates and tool-heavy pages", () => {
+  const asst = (content, extra = {}) => ({
+    type: "assistant",
+    message: { role: "assistant", content },
+    ...extra,
+  });
+  const toolPair = (n) => [
+    asst([{ type: "tool_use", id: `t${n}`, name: "Bash", input: { command: `echo ${n}` } }]),
+    {
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: `t${n}`, content: "ok" }],
+      },
+    },
+  ];
+
+  it("marks on-screen updates, leaves plain thinking unmarked, drops empty thinking", async () => {
+    const cwd = "/tmp/cam-updates";
+    const sid = "d0d01111-2222-3333-4444-555566667777";
+    writeTranscript(cwd, sid, [
+      { type: "user", message: { role: "user", content: "go" } },
+      asst([{ type: "thinking", thinking: "Build died; checking logs.", signature: "x" }], {
+        thinkingDisplay: "updates",
+      }),
+      asst([{ type: "thinking", thinking: "", signature: "x" }], { thinkingDisplay: "updates" }),
+      asst([{ type: "thinking", thinking: "older private reasoning", signature: "x" }]),
+    ]);
+    await req("POST", "/api/sessions", { id: sid, cwd });
+    const res = await req("GET", `/api/sessions/${sid}/transcript?limit=200`);
+    const thinking = res.body.messages
+      .flatMap((m) => m.content)
+      .filter((c) => c.type === "thinking");
+    assert.deepEqual(thinking, [
+      { type: "thinking", text: "Build died; checking logs.", update: true },
+      { type: "thinking", text: "older private reasoning" },
+    ]);
+  });
+
+  it("does not count tool-only rows toward the page size, in every paging mode", async () => {
+    const cwd = "/tmp/cam-tool-heavy";
+    const sid = "e0e01111-2222-3333-4444-555566667777";
+    const lines = [];
+    for (let i = 1; i <= 6; i++) {
+      lines.push(asst([{ type: "text", text: `say ${i}` }]));
+      for (let j = 0; j < 2; j++) lines.push(...toolPair(`${i}-${j}`));
+    }
+    writeTranscript(cwd, sid, lines); // 6 messages, each followed by 4 tool-only rows
+    await req("POST", "/api/sessions", { id: sid, cwd });
+    const get = async (q) => (await req("GET", `/api/sessions/${sid}/transcript?${q}`)).body;
+    const said = (body) =>
+      body.messages.flatMap((m) => m.content.filter((c) => c.type === "text").map((c) => c.text));
+
+    const latest = await get("limit=2");
+    assert.deepEqual(said(latest), ["say 5", "say 6"]);
+    assert.equal(latest.messages.length, 10);
+    assert.equal(latest.has_more, true);
+    assert.equal(latest.first_line, 21);
+    assert.equal(latest.last_line, 30);
+
+    const older = await get(`limit=2&before=${latest.first_line}`);
+    assert.deepEqual(said(older), ["say 3", "say 4"]);
+    assert.equal(older.has_more, true);
+
+    const oldest = await get(`limit=4&before=${older.first_line}`);
+    assert.deepEqual(said(oldest), ["say 1", "say 2"]);
+    assert.equal(oldest.has_more, false);
+
+    const newer = await get("limit=2&after=10");
+    assert.deepEqual(said(newer), ["say 3", "say 4"]);
+    assert.equal(newer.has_more, true);
+  });
+
+  it("still bounds a page made of tool rows only (6 rows per message asked for)", async () => {
+    const cwd = "/tmp/cam-tool-only";
+    const sid = "f0f01111-2222-3333-4444-555566667777";
+    const lines = [asst([{ type: "text", text: "start" }])];
+    for (let j = 0; j < 10; j++) lines.push(...toolPair(j));
+    writeTranscript(cwd, sid, lines);
+    await req("POST", "/api/sessions", { id: sid, cwd });
+
+    const latest = (await req("GET", `/api/sessions/${sid}/transcript?limit=1`)).body;
+    assert.equal(latest.messages.length, 6);
+    assert.equal(latest.has_more, true);
+    const forward = (await req("GET", `/api/sessions/${sid}/transcript?limit=1&after=1`)).body;
+    assert.equal(forward.messages.length, 6);
+    assert.equal(forward.has_more, true);
+  });
+});
