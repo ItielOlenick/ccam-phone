@@ -20,6 +20,8 @@ import { Play } from "lucide-react";
 import { api } from "../lib/api";
 import { START_KEYS } from "../components/SessionReply";
 import { PickChips } from "../components/PickChips";
+import { ModelPicker } from "../components/ModelPicker";
+import { codeModeAllowed } from "../lib/claudeModels";
 import { AttachButton, AttachmentChips, useAttachments } from "../components/Attachments";
 import type { CwdSuggestion } from "../lib/api";
 import { useDraft } from "../lib/drafts";
@@ -372,13 +374,24 @@ export function NewTask() {
 
       {provider === "claude" && (
         <div className="space-y-3">
-          <PickChips kind="Model" value={model} onPick={pickWith(setModel)} none="Default" />
+          <ModelPicker
+            value={model}
+            onPick={pickWith((id: string) => {
+              setModel(id);
+              if (!codeModeAllowed(id)) setCodeMode(false);
+            })}
+            none="Default"
+          />
           <PickChips kind="Effort" value={effort} onPick={pickWith(setEffort)} none="Default" />
           <PickChips
             kind="Code Mode"
             value={codeMode ? "on" : "off"}
             onPick={pickWith((v: string) => setCodeMode(v === "on"))}
+            disabled={!codeModeAllowed(model)}
           />
+          {!codeModeAllowed(model) && (
+            <p className="text-xs text-gray-500">Code Mode runs only on the newest models.</p>
+          )}
           {codeMode && (
             <p className="text-xs text-gray-500">
               Claude writes and runs JavaScript that calls its tools (experimental). The chat keeps

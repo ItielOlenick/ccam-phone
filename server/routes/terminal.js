@@ -38,6 +38,7 @@ const bridge = require("../lib/tmux-bridge");
 const presence = require("../lib/presence-mark");
 const starting = require("../lib/starting-tasks");
 const models = require("../lib/model-switch");
+const { codeModeAllowed } = require("../lib/claude-models");
 const codeModes = require("../lib/code-mode");
 const { once } = require("../lib/send-once");
 const { sessionKnown } = starting;
@@ -105,6 +106,10 @@ router.post("/spawn", async (req, res) => {
       .status(400)
       .json({ error: { code: "EBADCODEMODE", message: "codeMode must be true or false" } });
   const codeMode = provider === "claude" && body.codeMode === true;
+  if (codeMode && !codeModeAllowed(model))
+    return res.status(400).json({
+      error: { code: "EBADCODEMODE", message: "Code Mode needs the newest model of a family" },
+    });
   if (!prompt && !resumeSessionId)
     return res.status(400).json({ error: { code: "EEMPTY", message: "prompt required" } });
   let dir;

@@ -302,3 +302,50 @@ describe("Code Mode", () => {
     expect(chip("Code Mode", "Off")).toBeDisabled();
   });
 });
+
+describe("older versions", () => {
+  const openNew = async () => {
+    render(
+      <MemoryRouter
+        initialEntries={[{ pathname: "/new", state: { prompt: "do it", cwd: "/tmp" } }]}
+      >
+        <NewTask />
+      </MemoryRouter>
+    );
+    await act(async () => {});
+  };
+
+  it("fold out, are sent by full id, and turn Code Mode off", async () => {
+    await openNew();
+    await act(async () => void fireEvent.click(chip("Code Mode", "On")));
+    expect(screen.queryByRole("button", { name: "Opus 4.8" })).toBeNull();
+    await click("Older versions (9)");
+    await click("Opus 4.8");
+    expect(button("Opus 4.8")).toHaveAttribute("aria-pressed", "true");
+    expect(chip("Code Mode", "Off")).toHaveAttribute("aria-pressed", "true");
+    expect(chip("Code Mode", "On")).toBeDisabled();
+    await click("Start");
+    const sent = vi.mocked(api.terminal.spawn).mock.calls[0]![0];
+    expect(sent).toMatchObject({ model: "claude-opus-4-8", codeMode: false });
+  });
+
+  it("a live chat on an older version shows it picked and switches by full id", async () => {
+    vi.mocked(api.terminal.model).mockResolvedValue({
+      ok: true,
+      message: "Set model to Sonnet 4.6 for this session only",
+    });
+    await show({ model: "claude-sonnet-5" });
+    await click("Model");
+    expect(button("Sonnet 5")).toHaveAttribute("aria-pressed", "true");
+    await click("Sonnet 4.6");
+    expect(api.terminal.model).toHaveBeenCalledWith("a", "claude-sonnet-4-6");
+  });
+
+  it("are not offered on a Code Mode chat", async () => {
+    vi.mocked(api.terminal.codeMode).mockResolvedValue({ codeMode: true });
+    await show();
+    await click("Model");
+    expect(button("Sonnet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Older versions/ })).toBeNull();
+  });
+});

@@ -1,11 +1,11 @@
 /**
  * @file PickChips.tsx
- * @description One named row of chips to pick a Claude model, thinking effort or Code Mode
+ * @description One named row of chips to pick a thinking effort or Code Mode
  * (off/on) from, with an optional "no choice" chip first.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
-import { CLAUDE_EFFORTS, CLAUDE_MODELS } from "../lib/claudeModels";
+import { CLAUDE_EFFORTS } from "../lib/claudeModels";
 
 const label = (id: string) => (id === "xhigh" ? "xHigh" : id.charAt(0).toUpperCase() + id.slice(1));
 
@@ -17,14 +17,13 @@ export function PickChips({
   none,
   disabled = false,
 }: {
-  kind: "Model" | "Effort" | "Code Mode";
+  kind: "Effort" | "Code Mode";
   value: string;
   onPick: (id: string) => void;
   none?: string;
   disabled?: boolean;
 }) {
-  const ids: readonly string[] =
-    kind === "Model" ? CLAUDE_MODELS : kind === "Effort" ? CLAUDE_EFFORTS : ["off", "on"];
+  const ids: readonly string[] = kind === "Effort" ? CLAUDE_EFFORTS : ["off", "on"];
   const items: Array<[string, string]> = ids.map((id) => [id, label(id)]);
   if (none) items.unshift(["", none]);
   return (

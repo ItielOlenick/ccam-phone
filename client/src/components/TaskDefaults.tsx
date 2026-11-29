@@ -10,6 +10,8 @@
 import { useEffect, useState } from "react";
 import { api, type CcamDefaults } from "../lib/api";
 import { PickChips } from "./PickChips";
+import { ModelPicker } from "./ModelPicker";
+import { codeModeAllowed } from "../lib/claudeModels";
 
 export function TaskDefaults() {
   const [d, setD] = useState<CcamDefaults | null>(null);
@@ -51,10 +53,11 @@ export function TaskDefaults() {
       </div>
       {d && (
         <div className="space-y-3">
-          <PickChips
-            kind="Model"
+          <ModelPicker
             value={d.model}
-            onPick={(model) => void save({ model })}
+            onPick={(model) =>
+              void save(codeModeAllowed(model) ? { model } : { model, codeMode: false })
+            }
             none="Claude's default"
           />
           <PickChips
@@ -67,10 +70,11 @@ export function TaskDefaults() {
             kind="Code Mode"
             value={d.codeMode ? "on" : "off"}
             onPick={(v) => void save({ codeMode: v === "on" })}
+            disabled={!codeModeAllowed(d.model)}
           />
           <p className="text-xs text-gray-500">
             Code Mode (experimental): Claude writes and runs JavaScript that calls its tools. A chat
-            keeps the mode it started with.
+            keeps the mode it started with. It runs only on the newest models.
           </p>
         </div>
       )}

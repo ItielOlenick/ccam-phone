@@ -9,7 +9,7 @@
  * carries on with the ordinary tools. Claude writes {"type":"repl-mode","replMode":true} near the
  * top of a Code Mode transcript (again on each resume), so that row tells the two apart.
  * Claude refuses it for print / stream-json runs (the Run page) and for models older than 5.5
- * (Fable 5.2); every alias the dashboard offers qualifies.
+ * (Fable 5.2): the newest of each family (the aliases) qualify, the older versions do not.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -19,7 +19,7 @@ const proc = require("./session-process");
 const { getDataDir } = require("./claude-home");
 
 const CODE_MODE_ENV = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE";
-const MODELS = ["opus", "fable", "sonnet", "haiku"];
+const { CLAUDE_MODELS: MODELS, codeModeAllowed } = require("./claude-models");
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** The marker row is written at the start; this much of the file is enough to find it. */
 const HEAD_BYTES = 1024 * 1024;
@@ -89,6 +89,10 @@ function writeDefaults(patch) {
       throw Object.assign(new Error("codeMode must be true or false"), { code: "EBADCODEMODE" });
     next.codeMode = patch.codeMode;
   }
+  if (next.codeMode && !codeModeAllowed(next.model))
+    throw Object.assign(new Error("Code Mode needs the newest model of a family"), {
+      code: "EBADCODEMODE",
+    });
   const file = defaultsFile();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;

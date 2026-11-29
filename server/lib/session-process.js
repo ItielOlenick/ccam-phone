@@ -32,6 +32,15 @@ function startTime(pid) {
 }
 
 /**
+ * Whether Claude's own status says its turn is over: "idle", or "shell" (Claude Code 2.1.332:
+ * the turn ended while a background shell it started still runs; the input takes commands).
+ * @param {string|null} status
+ */
+function isIdleStatus(status) {
+  return status === "idle" || status === "shell";
+}
+
+/**
  * The live interactive Claude processes, from Claude Code's own files.
  * @returns {{ pid: number, start: string, sessionId: string, status: string|null }[]}
  */
@@ -217,6 +226,7 @@ function tokenAlive(token) {
 }
 
 module.exports = {
+  isIdleStatus,
   liveSessions,
   hasProcessFor,
   namesSession,

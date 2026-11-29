@@ -2304,7 +2304,7 @@ export const api = {
       cwd: string;
       prompt?: string;
       resumeSessionId?: string;
-      /** Claude only: a model alias from lib/claudeModels. */
+      /** Claude only: a model id from lib/claudeModels (an alias, or an older version's full id). */
       model?: string;
       /** Claude only: an effort level from lib/claudeModels. */
       effort?: string;

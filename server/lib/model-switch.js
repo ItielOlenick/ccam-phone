@@ -8,7 +8,7 @@
  * model?" or "Change effort level?" first; that is confirmed, again only with the cursor on its
  * "Yes" row.
  * Anything unexpected is left with Escape and reported. Checked against Claude Code 2.1.331 on
- * 2026-11-24.
+ * 2026-11-24, and 2.1.332 ("More models", background shells) on 2026-11-29.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -19,9 +19,7 @@ const bridge = require("./tmux-bridge");
 const screen = require("./claude-screen");
 const proc = require("./session-process");
 const pendingQuestions = require("./pending-questions");
-
-/** The models offered, by Claude Code's alias for the newest of each (also valid for --model). */
-const CLAUDE_MODELS = ["opus", "fable", "sonnet", "haiku"];
+const { CLAUDE_MODELS, MODELS, modelInfo } = require("./claude-models");
 
 /** Claude Code's effort levels, lowest first, as /effort shows them (also valid for --effort). */
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -33,11 +31,15 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 
 /**
  * Read the `/model` list off a screen. Short windows show only some rows, and cut the footer off.
+ * Older versions sit under a "More models" row that Enter expands (▸) or collapses (▾).
  * @param {string} text
- * @returns {{ rows: { num: number, label: string }[], cursor: number, sessionOnly: boolean }|null}
+ * @returns {{ rows: { num: number, label: string }[], cursor: number, sessionOnly: boolean,
+ *   more: "collapsed"|"expanded"|null, expandable: boolean }|null}
  *   null when the list is not on the screen. `cursor` is the row number at the cursor (Infinity on
- *   "More models", which has none and comes last, 0 when not visible); `sessionOnly` is true when
- *   the footer offers `s`.
+ *   "More models", which has no number, 0 when not visible); `sessionOnly` is true when the footer
+ *   offers `s`; `cursorAt` is the cursor's line (rows carry theirs as `at`, so "More models",
+ *   which sits between rows 5 and 6 when expanded, can be ordered too); `more` is the state of "More models" when it is visible; `expandable` is true when
+ *   the footer says Enter expands or collapses (the cursor is on "More models").
  */
 function readPicker(text) {
   const lines = String(text || "").split("\n");
@@ -45,21 +47,49 @@ function readPicker(text) {
   if (head < 0 || lines.slice(head).some((l) => /^❯\s*(\/|$)|^\s*⎿/.test(l))) return null;
   const rows = [];
   let cursor = 0;
-  for (const line of lines.slice(head + 1)) {
+  let cursorAt = -1;
+  let more = null;
+  for (const [at, line] of lines.slice(head + 1).entries()) {
     const m = ROW.exec(line);
     if (m) {
       const num = Number(m[2]);
-      rows.push({ num, label: m[3].split(/\s{2,}|\s*✔/)[0].trim() });
-      if (m[1]) cursor = num;
-    } else if (/^\s*❯/.test(line)) cursor = Infinity;
+      rows.push({ num, label: m[3].split(/\s{2,}|\s*✔/)[0].trim(), at });
+      if (m[1]) [cursor, cursorAt] = [num, at];
+      continue;
+    }
+    const mm = /^\s*(❯)?\s*([▸▾])\s+More models/.exec(line);
+    if (mm) more = mm[2] === "▸" ? "collapsed" : "expanded";
+    if (/^\s*❯/.test(line)) [cursor, cursorAt] = [Infinity, at];
   }
   const footer = lines.slice(head).join(" ").replace(/\s+/g, " ");
-  return { rows, cursor, sessionOnly: /\bs to use this session only\b/.test(footer) };
+  return {
+    rows,
+    cursor,
+    cursorAt,
+    more,
+    sessionOnly: /\bs to use this session only\b/.test(footer),
+    expandable: /\bEnter to (?:expand|collapse)\b/.test(footer),
+  };
 }
 
-/** The row for a model alias ("Opus 5.5" for "opus") if it is visible; never the "Default" row. */
+/** Labels of the older versions; a newest model's row never carries one of these. */
+const OLDER = new Set(MODELS.filter((m) => !m.latest).map((m) => m.label.toLowerCase()));
+
+/**
+ * The visible row for a model id: an older version by its exact label ("Sonnet 5"); the newest of
+ * a family by its label, or else by the family name on a row that is not an older version (so a
+ * newer Claude Code that names it "Opus 5.6" still works). Never the "Default" row.
+ */
 function rowFor(list, model) {
-  return list.rows.find((r) => r.label.toLowerCase().split(" ")[0] === model);
+  const info = modelInfo(model);
+  if (!info) return undefined;
+  const label = info.label.toLowerCase();
+  const exact = list.rows.find((r) => r.label.toLowerCase() === label);
+  if (exact || !info.latest) return exact;
+  const family = label.split(" ")[0];
+  return list.rows.find(
+    (r) => r.label.toLowerCase().split(" ")[0] === family && !OLDER.has(r.label.toLowerCase())
+  );
 }
 
 /**
@@ -125,7 +155,7 @@ async function notReady(id, pane) {
   if (!live) return "this only works for a Claude session that has started";
   if (pendingQuestions.get(id)) return "the session is asking a question";
   if (live.status === "waiting") return "the session is waiting on a question or permission";
-  if (live.status !== "idle") return "the session is working; try again when it is done";
+  if (!proc.isIdleStatus(live.status)) return "the session is working; try again when it is done";
   if (await bridge.inMode(pane)) return "its tmux window is in copy mode";
   const read = screen.readInput(await bridge.captureStyled(pane));
   if (read.state === "draft") return "there is a draft in its input";
@@ -231,7 +261,7 @@ async function pickIn(id, pane, command, { read, choose }) {
  * Switch a session's model for that session only.
  * @param {string} id session id
  * @param {string} pane
- * @param {string} model one of CLAUDE_MODELS
+ * @param {string} model one of CLAUDE_MODELS (`lib/claude-models.js`)
  * @returns {Promise<string>} Claude's own answer, such as "Set model to Sonnet 5.5 for this session
  *   only". Throws EBADMODEL, ENOTREADY (nothing typed) or EMODEL (left with Escape).
  */
@@ -244,19 +274,37 @@ async function switchModel(id, pane, model) {
   return pickIn(id, pane, "/model", {
     read,
     choose: async (list, move) => {
-      // Towards the row once it is visible; until then up to the first row, then down.
-      let sweep = "Up";
-      for (let i = 0; i < 30; i++) {
+      const older = !modelInfo(model).latest;
+      /** Cursor positions seen while sweeping down; seeing one again means a full lap. */
+      let seen = null;
+      for (let i = 0; i < 40; i++) {
         const row = rowFor(list, model);
         if (row && row.num === list.cursor) break;
-        if (!row && list.cursor === 1) sweep = "Down";
-        if (!row && sweep === "Down" && list.cursor === Infinity)
-          throw fail("EMODEL", `${model} is not in Claude's model list`);
         const from = list.cursor;
-        list = await move(row ? (row.num > from ? "Down" : "Up") : sweep, (s) => {
-          const l = read(s);
+        /** The list once the cursor left `from` (get is given the screen text). */
+        const moved = (text) => {
+          const l = read(text);
           return l && l.cursor !== from ? l : null;
-        });
+        };
+        if (row) {
+          list = await move(row.at > list.cursorAt ? "Down" : "Up", moved);
+        } else if (older && list.more === "collapsed") {
+          if (from === Infinity && list.expandable) {
+            // Enter here only opens "More models"; on any other row it would save a default.
+            list = await move("Enter", (text) => {
+              const l = read(text);
+              return l && l.more === "expanded" ? l : null;
+            });
+          } else {
+            list = await move("Up", moved);
+          }
+        } else {
+          seen ??= new Set([from]);
+          list = await move("Down", moved);
+          if (seen.has(list.cursor))
+            throw fail("EMODEL", `${modelInfo(model).label} is not in Claude's model list`);
+          seen.add(list.cursor);
+        }
       }
       const row = rowFor(list, model);
       if (!row || row.num !== list.cursor || !list.sessionOnly)
@@ -264,7 +312,8 @@ async function switchModel(id, pane, model) {
           "EMODEL",
           "could not pick that model in Claude's list (is its window very small?)"
         );
-      return (said) => said.includes(row.label);
+      const said = new RegExp(`\\b${row.label.replace(/\./g, "\\.")}\`?(?![.\\d])`);
+      return (answer) => said.test(answer);
     },
   });
 }

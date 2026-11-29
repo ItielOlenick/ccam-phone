@@ -32,6 +32,7 @@ import { startingPath } from "./StartingTasks";
 import type { RunHandle } from "../lib/api";
 import { eventBus } from "../lib/eventBus";
 import { PickChips } from "./PickChips";
+import { ModelPicker } from "./ModelPicker";
 import { SpeechBar } from "./Speech";
 import { claudeModelOf } from "../lib/claudeModels";
 import { AttachButton, AttachmentChips, useAttachments } from "./Attachments";
@@ -566,12 +567,12 @@ export function SessionReply({
 
       {picking && canPick && (
         <div className="space-y-2.5 rounded-xl border border-border bg-surface-1 p-2.5">
-          <PickChips
-            kind="Model"
+          <ModelPicker
             value={inTmux ? (switched ?? recorded) : resumeModel}
             onPick={pick}
             none={inTmux ? undefined : "Same as before"}
             disabled={busy || (inTmux && (working || asking))}
+            latestOnly={codeMode === true}
           />
           <PickChips
             kind="Effort"
