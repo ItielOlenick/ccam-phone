@@ -24,7 +24,7 @@
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Check, Cpu, Loader2, Square, SquareTerminal, X, Zap } from "lucide-react";
 import { useNavigate } from "react-router";
 import { api } from "../lib/api";
@@ -35,7 +35,7 @@ import { PickChips } from "./PickChips";
 import { ModelPicker } from "./ModelPicker";
 import { SpeechBar } from "./Speech";
 import { claudeModelOf } from "../lib/claudeModels";
-import { AttachButton, AttachmentChips, useAttachments } from "./Attachments";
+import { AttachButton, AttachmentChips, useAttachments, type AttachTextBox } from "./Attachments";
 import { loadBoardSessions } from "../lib/boardSessions";
 import { clearEnding, endSession, useEndings } from "../lib/sessionEnding";
 import { JobStrip } from "./JobStrip";
@@ -182,7 +182,44 @@ export function SessionReply({
     setResumeEffort("");
     setNote(null);
   }, [session.id]);
-  const att = useAttachments();
+  // Files pasted or attached put a tag at the cursor ("[image 1]"); sending puts the file's path
+  // there. The text is read through a ref because several tags can go in before a re-render.
+  const textNow = useRef(text);
+  textNow.current = text;
+  const textBox = useMemo<AttachTextBox>(
+    () => ({
+      insert: (tag) => {
+        const cur = textNow.current;
+        const el = textRef.current;
+        // The box keeps its cursor while the paperclip has focus; else the tag goes at the end.
+        const usable = el && el.value === cur;
+        const start = usable ? el.selectionStart : cur.length;
+        const end = usable ? el.selectionEnd : cur.length;
+        const before = cur.slice(0, start);
+        const after = cur.slice(end);
+        const lead = before && !/\s$/.test(before) ? " " : "";
+        const head = `${before}${lead}${tag} `;
+        const next = head + after.replace(/^ /, "");
+        textNow.current = next;
+        setText(next);
+        requestAnimationFrame(() => {
+          const box = textRef.current;
+          if (!box) return;
+          box.focus();
+          box.setSelectionRange(head.length, head.length);
+        });
+      },
+      remove: (tag) => {
+        const cur = textNow.current;
+        if (!cur.includes(tag)) return;
+        const next = cur.split(`${tag} `).join("").split(tag).join("");
+        textNow.current = next;
+        setText(next);
+      },
+    }),
+    [setText]
+  );
+  const att = useAttachments(textBox);
   const screenRef = useRef<HTMLPreElement>(null);
 
   const refreshRuns = useCallback(async () => {

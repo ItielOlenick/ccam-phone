@@ -451,12 +451,20 @@ function JobNotice({ text }: { text: string }) {
  * underscores in a file name don't turn into italics.
  */
 export function tidyUserText(text: string): string {
-  const lines = text.replace(/<\/?pasted_content\b[^>]*>/g, "").split("\n");
+  // A file uploaded from the dashboard ("…/ccam/uploads/<day>/<hhmmss>-<id>-<name>") reads as
+  // its name with a paperclip, wherever it sits in the message.
+  const shown = text
+    .replace(/<\/?pasted_content\b[^>]*>/g, "")
+    .replace(/\(Open the attached files above with Read\.\)\s*$/, "")
+    .replace(/\/\S*\/ccam\/uploads\/\d{4}-\d{2}-\d{2}\/\d{6}-[a-z0-9]+-(\S+)/g, "`📎 $1`");
+  const lines = shown.split("\n");
   const at = lines.findIndex((line) => /^Attached \(open with Read\):\s*$/.test(line.trim()));
   if (at >= 0) {
+    lines[at] = "Attached:";
     for (let i = at + 1; i < lines.length; i++) {
       const line = lines[i]!.trim();
       if (/^\/\S+$/.test(line)) lines[i] = `- \`${line}\``;
+      else if (/^`📎 [^`]+`$/.test(line)) lines[i] = `- ${line}`;
     }
   }
   return lines.join("\n").trim();

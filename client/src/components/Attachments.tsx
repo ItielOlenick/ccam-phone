@@ -3,8 +3,10 @@
  * @description Images and files for an agent message, from the phone: a paperclip button (any
  * file, several at once) and pasting into the message box (images from the clipboard). Each
  * file uploads right away to the dashboard server (`POST /api/terminal/upload`), which saves it
- * under ~/.local/share/ccam/uploads; sending appends the saved paths to the message so the agent
- * opens them with its Read tool (images included).
+ * under ~/.local/share/ccam/uploads. With a text box hooked up (`textBox`), each file also puts a
+ * short tag such as "[image 1]" at the cursor, and sending puts the saved path where the tag is,
+ * so files sit inside the message as in the Claude app; files without a tag in the text are
+ * listed at the end. The agent opens them with its Read tool (images included).
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -17,23 +19,64 @@ import { api } from "../lib/api";
 interface Attached {
   name: string;
   path: string;
+  /** Its tag in the text box ("[image 1]"), when the box is hooked up. */
+  tag?: string;
+}
+
+/** How the attachments reach the message box: put a tag at the cursor, or take one out. */
+export interface AttachTextBox {
+  insert: (tag: string) => void;
+  remove: (tag: string) => void;
+}
+
+/** A short, readable tag for a file: pasted pictures are numbered, others go by their name. */
+function tagFor(file: File, taken: Set<string>): string {
+  const pasted = !file.name || /^image\.(png|jpe?g|gif|webp)$/i.test(file.name);
+  const isImage = file.type.startsWith("image/");
+  let base = pasted
+    ? isImage
+      ? "image"
+      : "file"
+    : file.name.length > 28
+      ? `${file.name.slice(0, 18)}…${file.name.slice(-8)}`
+      : file.name;
+  if (pasted) base = `${base} 1`;
+  let tag = `[${base}]`;
+  for (let n = 2; taken.has(tag); n++) {
+    tag = pasted ? `[${base.replace(/ \d+$/, "")} ${n}]` : `[${base} ${n}]`;
+  }
+  return tag;
 }
 
 /** State and handlers for a message's attachments. */
-export function useAttachments() {
+export function useAttachments(textBox?: AttachTextBox) {
   const [files, setFiles] = useState<Attached[]>([]);
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // Tags handed out so far (including files still uploading), so each one is unique.
+  const tags = useRef(new Set<string>());
 
   const add = async (list: File[]) => {
     setError(null);
-    for (const file of list) {
+    // Tags go into the text at once, in order, while the files upload.
+    const planned = list.map((file) => {
+      if (!textBox) return { file, tag: undefined };
+      const tag = tagFor(file, tags.current);
+      tags.current.add(tag);
+      textBox.insert(tag);
+      return { file, tag };
+    });
+    for (const { file, tag } of planned) {
       setUploading((n) => n + 1);
       try {
         const { path } = await api.terminal.upload(file);
-        setFiles((f) => [...f, { name: file.name || "pasted image", path }]);
+        setFiles((f) => [...f, { name: file.name || "pasted image", path, tag }]);
       } catch (err) {
         setError(`${file.name}: ${err instanceof Error ? err.message : String(err)}`);
+        if (tag) {
+          textBox?.remove(tag);
+          tags.current.delete(tag);
+        }
       } finally {
         setUploading((n) => n - 1);
       }
@@ -48,11 +91,25 @@ export function useAttachments() {
     void add(pasted);
   };
 
-  /** The message with the attached paths appended. */
-  const withPaths = (text: string) =>
-    files.length === 0
-      ? text
-      : `${text}\n\nAttached (open with Read):\n${files.map((f) => f.path).join("\n")}`.trim();
+  /**
+   * The message as the agent gets it: each tag replaced by its file's path, and files whose tag
+   * is not in the text listed at the end.
+   */
+  const withPaths = (text: string) => {
+    if (files.length === 0) return text;
+    let out = text;
+    const rest: string[] = [];
+    let inline = 0;
+    for (const f of files) {
+      if (f.tag && out.includes(f.tag)) {
+        out = out.split(f.tag).join(f.path);
+        inline++;
+      } else rest.push(f.path);
+    }
+    if (rest.length > 0) out = `${out}\n\nAttached (open with Read):\n${rest.join("\n")}`;
+    else if (inline > 0) out = `${out}\n\n(Open the attached files above with Read.)`;
+    return out.trim();
+  };
 
   return {
     files,
@@ -61,8 +118,18 @@ export function useAttachments() {
     add,
     onPaste,
     withPaths,
-    remove: (i: number) => setFiles((f) => f.filter((_, j) => j !== i)),
-    clear: () => setFiles([]),
+    remove: (i: number) => {
+      const tag = files[i]?.tag;
+      if (tag) {
+        textBox?.remove(tag);
+        tags.current.delete(tag);
+      }
+      setFiles((f) => f.filter((_, j) => j !== i));
+    },
+    clear: () => {
+      tags.current.clear();
+      setFiles([]);
+    },
   };
 }
 
@@ -122,7 +189,7 @@ export function AttachmentChips({ att }: { att: ReturnType<typeof useAttachments
               key={f.path}
               className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-surface-1 py-1 pl-2.5 pr-1 text-xs text-gray-300"
             >
-              <span className="truncate">{f.name}</span>
+              <span className="truncate">{f.tag ? f.tag.slice(1, -1) : f.name}</span>
               <button
                 type="button"
                 onClick={() => att.remove(i)}
