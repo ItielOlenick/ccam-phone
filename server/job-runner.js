@@ -20,6 +20,7 @@ const screen = require("./lib/claude-screen");
 const { createTimerReader } = require("./lib/session-timers");
 const { createBackgroundReader, personWrote } = require("./lib/session-background");
 const codeModeLib = require("./lib/code-mode");
+const { isIdleStatus } = require("./lib/session-process");
 
 const TICK_MS = Number(process.env.CCAM_JOB_TICK_MS) || 15_000;
 /** After a start, windows restored by the restore tool need a moment to show up. */
@@ -282,7 +283,8 @@ function createJobRunner(deps) {
   async function notReady(id, pane, live) {
     if (pendingQuestion(id)) return "the session is asking a question";
     if (live.status === "waiting") return "the session is waiting on a question or permission";
-    if (live.status && live.status !== "idle") return "the session is working";
+    // "shell": the turn is over and a background shell runs; the input takes a message.
+    if (live.status && !isIdleStatus(live.status)) return "the session is working";
     const row = sessionRow(id);
     // Claude Code's own state is the first source; the dashboard's is used when it has none.
     if (!live.status && (!row || !row.awaiting_reason)) return "the session is working";

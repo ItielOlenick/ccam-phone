@@ -282,6 +282,15 @@ describe("runner", () => {
       assert.equal(state(w, j), "delivered");
     });
 
+  test("delivers while a background shell runs after the turn (Claude status shell)", async () => {
+    const w = world();
+    w.live[0].status = "shell";
+    const j = w.add();
+    await w.runner().tick();
+    assert.equal(w.sent.length, 1);
+    assert.equal(state(w, j), "delivered");
+  });
+
   test("never touches a draft", async () => {
     const w = world({ input: "my half written" });
     const j = w.add();
