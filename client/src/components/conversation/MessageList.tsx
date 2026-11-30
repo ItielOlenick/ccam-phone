@@ -791,6 +791,18 @@ export function MessageList({ messages, loading }: MessageListProps) {
           return null;
         }
 
+        // The note Claude Code adds after reading an image ("[Image: original 1200x2670, displayed
+        // at …]") says nothing to the reader: such a row is left out.
+        if (
+          msg.content.length > 0 &&
+          msg.content.every(
+            (b) =>
+              b.type === "text" && /^\s*\[Image: original \d+[x×]\d+[^\]]*\]\s*$/.test(b.text || "")
+          )
+        ) {
+          return null;
+        }
+
         // Messages made only of harness notices (background task updates, compaction
         // summaries) render as slim folded rows, without the sender header.
         const noticeOnly =

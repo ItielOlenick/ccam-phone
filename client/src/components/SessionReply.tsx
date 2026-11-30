@@ -458,7 +458,7 @@ export function SessionReply({
     const el = textRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight + 2, Math.round(window.innerHeight * 0.4))}px`;
+    el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
   }, [text]);
 
   const stop = () =>
@@ -716,7 +716,9 @@ export function SessionReply({
       {!elsewhere && (
         <div className="flex items-end gap-2">
           {/* Paperclip inside the box, as in WhatsApp and Telegram. */}
-          <div className="flex min-w-0 flex-1 items-end rounded-3xl border border-border bg-surface-1 pl-1 focus-within:border-accent/60">
+          {/* One line is 42px + the 1px border = 44px, the send button's height, so the clip,
+              the text and the send button share a center line; more lines grow upward. */}
+          <div className="flex min-w-0 flex-1 items-end rounded-[22px] border border-border bg-surface-1 pl-1 focus-within:border-accent/60">
             <AttachButton att={att} inline />
             <textarea
               ref={textRef}
@@ -735,7 +737,7 @@ export function SessionReply({
                     : "Continue this session…"
               }
               // Grows with what is typed (see the effect above), up to 40% of the screen.
-              className="min-h-[2.75rem] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-2.5 pl-1 pr-3.5 text-[15px] leading-snug text-gray-100 placeholder:text-gray-600 focus:outline-none"
+              className="block h-[42px] min-h-[42px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-[9px] pl-0.5 pr-4 text-[15px] leading-6 text-gray-100 placeholder:text-gray-600 focus:outline-none"
             />
           </div>
           <button

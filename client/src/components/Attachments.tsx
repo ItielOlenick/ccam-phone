@@ -96,7 +96,7 @@ export function AttachButton({
         aria-label="Attach files"
         className={
           inline
-            ? "flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-gray-400 hover:text-gray-200"
+            ? "flex h-[42px] w-10 shrink-0 items-center justify-center rounded-full text-gray-400 hover:text-gray-200"
             : "flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-surface-1 text-gray-300"
         }
       >
