@@ -366,3 +366,50 @@ describe("send now", () => {
     expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
   });
 });
+
+describe("raw screen while it asks", () => {
+  const MENU = [
+    " ☐ Color",
+    "",
+    "Which color?",
+    "",
+    "❯ 1. Red (warm)",
+    "     Warm color option",
+    "  2. Blue (cool)",
+    "     Cool color option",
+    "  3. Type something.",
+    "────────",
+    "  4. Chat about this",
+    "",
+    "Enter to select · ↑/↓ to navigate · Esc to cancel",
+  ].join("\n");
+  const screenShown = () => document.querySelector("pre") !== null;
+
+  it("stays folded when a question card shows, even if it was marked asking first", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(api.terminal.get).mockResolvedValue({ pane: "%1", screen: "> " });
+      await show({ awaiting_reason: "notification" });
+      vi.mocked(api.terminal.get).mockResolvedValue({ pane: "%1", screen: MENU });
+      await act(async () => void vi.advanceTimersByTime(10000));
+      await act(async () => {});
+      expect(screen.getByRole("button", { name: /Blue \(cool\)/ })).toBeInTheDocument();
+      expect(screenShown()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens when it asks something the card can't show", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(api.terminal.get).mockResolvedValue({ pane: "%1", screen: "Something odd?" });
+      await show({ awaiting_reason: "notification" });
+      expect(screenShown()).toBe(false);
+      await act(async () => void vi.advanceTimersByTime(5000));
+      expect(screenShown()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

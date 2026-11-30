@@ -64,6 +64,9 @@ export const QUICK_KEYS: Array<[string, string]> = [
   ["Esc", "Escape"],
 ];
 
+/** How long the agent must be asking with no card before its raw screen opens on its own. */
+export const RAW_SCREEN_DELAY_MS = 4000;
+
 /** Keys for a window whose agent has not begun: its shell may ask a yes/no question. */
 export const START_KEYS: Array<[string, string]> = [["Y", "y"], ["N", "n"], ...QUICK_KEYS];
 
@@ -124,10 +127,25 @@ export function SessionReply({
     (screen || "").slice(-2500)
   );
   const rawAsking = screen !== null && asking && !menu;
-  const [showScreen, setShowScreen] = useState(rawAsking);
+  const [showScreen, setShowScreen] = useState(false);
+  /** The screen was opened by the page, not by a tap: it closes again when a card takes over. */
+  const autoOpened = useRef(false);
+  // The session is marked asking a moment before the screen shows its menu, so the raw screen
+  // opens only if no card appears within a few seconds (a prompt the card can't read).
   useEffect(() => {
-    if (rawAsking) setShowScreen(true);
+    if (!rawAsking) return;
+    const t = setTimeout(() => {
+      autoOpened.current = true;
+      setShowScreen(true);
+    }, RAW_SCREEN_DELAY_MS);
+    return () => clearTimeout(t);
   }, [rawAsking]);
+  useEffect(() => {
+    if (menu && autoOpened.current) {
+      autoOpened.current = false;
+      setShowScreen(false);
+    }
+  }, [menu]);
   // A free-text choice only holds while a menu with that item is on screen.
   useEffect(() => {
     if (freeText !== null && !menu?.items[freeText]?.freeText) setFreeText(null);
@@ -515,7 +533,10 @@ export function SessionReply({
               </button>
               <button
                 type="button"
-                onClick={() => setShowScreen((s) => !s)}
+                onClick={() => {
+                  autoOpened.current = false;
+                  setShowScreen((s) => !s);
+                }}
                 className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-gray-300"
               >
                 {showScreen ? (
