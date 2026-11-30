@@ -6284,10 +6284,10 @@ exports[`screen snapshots > Session detail 1`] = `
       </button>
     </div>
     <div
-      class="flex items-center gap-1 border-b border-border"
+      class="flex items-center gap-1 border-b border-border "
     >
       <button
-        class="flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors border-violet-500 text-violet-400"
+        class="flex items-center gap-2 font-medium border-b-2 transition-colors whitespace-nowrap px-4 py-2.5 text-sm border-violet-500 text-violet-400"
       >
         <svg
           class="lucide lucide-bot w-4 h-4"
@@ -6330,7 +6330,7 @@ exports[`screen snapshots > Session detail 1`] = `
         )
       </button>
       <button
-        class="flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors border-transparent text-gray-500 hover:text-gray-300"
+        class="flex items-center gap-2 font-medium border-b-2 transition-colors whitespace-nowrap px-4 py-2.5 text-sm border-transparent text-gray-500 hover:text-gray-300"
       >
         <svg
           class="lucide lucide-message-square w-4 h-4"
@@ -6351,7 +6351,7 @@ exports[`screen snapshots > Session detail 1`] = `
         Conversation
       </button>
       <button
-        class="flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors border-transparent text-gray-500 hover:text-gray-300"
+        class="flex items-center gap-2 font-medium border-b-2 transition-colors whitespace-nowrap px-4 py-2.5 text-sm border-transparent text-gray-500 hover:text-gray-300"
       >
         <svg
           class="lucide lucide-list w-4 h-4"

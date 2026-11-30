@@ -296,7 +296,11 @@ import { useDataScope } from "../lib/dataScope";
 import { AgentCard } from "../components/AgentCard";
 import { SessionOverview } from "../components/SessionOverview";
 import { TodoProgressPanel } from "../components/TodoProgressPanel";
-import { ConversationView, type SubagentView } from "../components/conversation/ConversationView";
+import {
+  ConversationView,
+  REFRESH_CHAT_EVENT,
+  type SubagentView,
+} from "../components/conversation/ConversationView";
 import { SessionStatusBadge, AgentStatusBadge, REASON_ICONS } from "../components/StatusBadge";
 import { CopyButton } from "../components/event-views/primitives";
 import {
@@ -366,6 +370,129 @@ const EVENTS_REFRESH_DEBOUNCE_MS = 500;
  * Session, agents, and events refresh on matching WebSocket messages; the timeline keeps however
  * many events were already loaded when it refreshes.
  */
+/** Tab button size: compact in lean mode (phone first). */
+const TAB_SIZE = LEAN ? "px-3 py-2 text-[13px]" : "px-4 py-2.5 text-sm";
+
+/**
+ * Lean session header: one line (back, title, status, details toggle). Id, model, start time,
+ * cost, folder and refresh sit in a panel that opens from the details button.
+ */
+function LeanSessionHeader({
+  session,
+  cost,
+  viewedSubagent,
+  onBack,
+  onRefresh,
+}: {
+  session: Session;
+  cost: CostResult | null;
+  viewedSubagent: SubagentView | null;
+  onBack: () => void;
+  onRefresh: () => void;
+}) {
+  const { t } = useTranslation("sessions");
+  const [open, setOpen] = useState(false);
+  const name = session.name || `${t("defaultName")}${session.id.slice(0, 8)}`;
+  return (
+    <div className="flex-shrink-0 space-y-2">
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Back"
+          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full text-gray-300 hover:bg-surface-2"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          className="min-w-0 flex-1 text-left"
+          aria-expanded={open}
+        >
+          <h2
+            className="truncate text-[15px] font-semibold leading-tight text-gray-100"
+            title={name}
+          >
+            {name}
+          </h2>
+          <div className="mt-0.5 flex min-w-0 items-center gap-2 text-[11px] text-gray-500">
+            <SessionStatusBadge
+              status={effectiveSessionStatus(session)}
+              reason={sessionAwaitingReason(session)}
+              provider={session.provider}
+            />
+            {viewedSubagent ? (
+              <span className="truncate text-gray-300">
+                Subagent: {formatModelName(viewedSubagent.model) ?? "…"}
+              </span>
+            ) : (
+              session.model && <span className="truncate">{formatModelName(session.model)}</span>
+            )}
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          aria-label="Session details"
+          aria-expanded={open}
+          className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full hover:bg-surface-2 ${
+            open ? "bg-surface-2 text-gray-100" : "text-gray-400"
+          }`}
+        >
+          <Info className="h-4 w-4" />
+        </button>
+      </div>
+      {open && (
+        <div className="space-y-2 rounded-xl border border-border bg-surface-1 p-3 text-xs text-gray-400">
+          {session.name && (
+            <div className="break-words text-[13px] text-gray-200">{session.name}</div>
+          )}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <span className="inline-flex items-center gap-1 font-mono text-gray-500">
+              <span title={session.id}>{session.id.slice(0, 16)}</span>
+              <CopyButton text={session.id} />
+            </span>
+            {session.model && (
+              <span className="inline-flex items-center gap-1.5">
+                <Cpu className="h-3 w-3 text-gray-500" />
+                {viewedSubagent && "Main: "}
+                {formatModelName(session.model)}
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1.5">
+              <Clock className="h-3 w-3 text-gray-500" />
+              {formatDateTime(session.started_at)}
+            </span>
+            {cost && cost.total_cost > 0 && (
+              <span className="inline-flex items-center gap-1 font-medium text-emerald-400">
+                <DollarSign className="h-3 w-3" />
+                {fmtCostFull(cost.total_cost).slice(1)}
+              </span>
+            )}
+          </div>
+          {session.cwd && (
+            <div className="flex min-w-0 items-center gap-1.5 text-gray-500">
+              <FolderOpen className="h-3 w-3 flex-shrink-0" />
+              <span className="truncate font-mono" title={session.cwd}>
+                {session.cwd}
+              </span>
+              <CopyButton text={session.cwd} />
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-gray-300"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SessionDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -405,6 +532,31 @@ export function SessionDetail() {
   // URL-backed so a link can point at a session's conversation or timeline
   // directly, not just at the session.
   const [activeTab, setActiveTab] = useUrlTab(DETAIL_TABS, LEAN ? "conversation" : "agents");
+  // Lean conversation = chat-app layout: the page is exactly the screen's height (minus what is
+  // above it), the message list scrolls inside, and the reply bar stays at the bottom. The height
+  // follows the window, which shrinks when the phone keyboard opens (interactive-widget in
+  // index.html).
+  const fillLayout = LEAN && activeTab === "conversation";
+  const fillRef = useRef<HTMLDivElement>(null);
+  const [fillHeight, setFillHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!fillLayout) return;
+    const measure = () => {
+      const el = fillRef.current;
+      if (!el) return;
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      const parent = el.parentElement;
+      const bottom = parent ? parseFloat(getComputedStyle(parent).paddingBottom) || 0 : 0;
+      setFillHeight(Math.max(240, Math.round(window.innerHeight - top - bottom)));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.visualViewport?.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.visualViewport?.removeEventListener("resize", measure);
+    };
+  }, [fillLayout, loading]);
   // Keep tabs mounted once visited so switching between them doesn't unmount/
   // remount their subtrees (which causes a perceptible flash on click).
   const [visitedTabs, setVisitedTabs] = useState<Set<DetailTab>>(() => new Set(["agents"]));
@@ -964,76 +1116,95 @@ export function SessionDetail() {
     activeTab === "conversation" && subagentView?.sessionId === session.id ? subagentView : null;
 
   return (
-    <div className={`animate-fade-in ${LEAN ? "space-y-4 sm:space-y-8" : "space-y-8"}`}>
+    <div
+      ref={fillRef}
+      className={
+        fillLayout
+          ? "animate-fade-in flex flex-col gap-2 overflow-hidden"
+          : `animate-fade-in ${LEAN ? "space-y-4 sm:space-y-6" : "space-y-8"}`
+      }
+      style={fillLayout && fillHeight ? { height: fillHeight } : undefined}
+    >
       {/* Header */}
-      <div className={`flex items-start ${LEAN ? "gap-2 sm:gap-4" : "gap-4"}`}>
-        <button onClick={goBack} className="btn-ghost mt-1 flex-shrink-0">
-          <ArrowLeft className="w-4 h-4" />
-        </button>
-        {/* min-w-0 lets a long title wrap instead of pushing the refresh button off screen. */}
-        <div className="flex-1 min-w-0">
-          <div
-            className={`flex items-center mb-2 ${LEAN ? "flex-wrap gap-x-3 gap-y-1.5" : "gap-3"}`}
-          >
-            <h2
-              className={`font-semibold text-gray-100 ${LEAN ? "text-lg sm:text-xl break-words min-w-0" : "text-xl"}`}
-            >
-              {session.name || `${t("defaultName")}${session.id.slice(0, 8)}`}
-            </h2>
-            <SessionStatusBadge
-              status={effectiveSessionStatus(session)}
-              reason={sessionAwaitingReason(session)}
-              provider={session.provider}
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1">
-            <span className="inline-flex items-center gap-1 text-xs text-gray-500 font-mono bg-surface-2 px-2 py-1 rounded">
-              <span title={session.id}>{session.id.slice(0, 16)}</span>
-              <CopyButton text={session.id} />
-            </span>
-            {viewedSubagent && (
-              <span className="inline-flex items-center gap-1.5 text-xs text-gray-200 bg-surface-2 px-2 py-1 rounded">
-                <Cpu className="w-3 h-3 text-gray-500" />
-                This subagent: {formatModelName(viewedSubagent.model) ?? "…"}
-              </span>
-            )}
-            {session.model && (
-              <span className="inline-flex items-center gap-1.5 text-xs text-gray-400 bg-surface-2 px-2 py-1 rounded">
-                <Cpu className="w-3 h-3 text-gray-500" />
-                {viewedSubagent && "Main: "}
-                {formatModelName(session.model)}
-              </span>
-            )}
-            <span className="inline-flex items-center gap-1.5 text-xs text-gray-400 bg-surface-2 px-2 py-1 rounded">
-              <Clock className="w-3 h-3 text-gray-500" />
-              {formatDateTime(session.started_at)}
-              {session.ended_at && (
-                <span className="text-gray-500 ml-1">
-                  ({formatDuration(session.started_at, session.ended_at)})
+      {LEAN ? (
+        <LeanSessionHeader
+          session={session}
+          cost={cost}
+          viewedSubagent={viewedSubagent}
+          onBack={goBack}
+          onRefresh={() => {
+            void load();
+            window.dispatchEvent(new Event(REFRESH_CHAT_EVENT));
+          }}
+        />
+      ) : (
+        <>
+          <div className="flex items-start gap-4">
+            <button onClick={goBack} className="btn-ghost mt-1 flex-shrink-0">
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            {/* min-w-0 lets a long title wrap instead of pushing the refresh button off screen. */}
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center mb-2 gap-3">
+                <h2 className="font-semibold text-gray-100 text-xl">
+                  {session.name || `${t("defaultName")}${session.id.slice(0, 8)}`}
+                </h2>
+                <SessionStatusBadge
+                  status={effectiveSessionStatus(session)}
+                  reason={sessionAwaitingReason(session)}
+                  provider={session.provider}
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1">
+                <span className="inline-flex items-center gap-1 text-xs text-gray-500 font-mono bg-surface-2 px-2 py-1 rounded">
+                  <span title={session.id}>{session.id.slice(0, 16)}</span>
+                  <CopyButton text={session.id} />
                 </span>
+                {viewedSubagent && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-gray-200 bg-surface-2 px-2 py-1 rounded">
+                    <Cpu className="w-3 h-3 text-gray-500" />
+                    This subagent: {formatModelName(viewedSubagent.model) ?? "…"}
+                  </span>
+                )}
+                {session.model && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-gray-400 bg-surface-2 px-2 py-1 rounded">
+                    <Cpu className="w-3 h-3 text-gray-500" />
+                    {viewedSubagent && "Main: "}
+                    {formatModelName(session.model)}
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1.5 text-xs text-gray-400 bg-surface-2 px-2 py-1 rounded">
+                  <Clock className="w-3 h-3 text-gray-500" />
+                  {formatDateTime(session.started_at)}
+                  {session.ended_at && (
+                    <span className="text-gray-500 ml-1">
+                      ({formatDuration(session.started_at, session.ended_at)})
+                    </span>
+                  )}
+                </span>
+                {cost && cost.total_cost > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 bg-emerald-500/10 px-2 py-1 rounded">
+                    <DollarSign className="w-3 h-3" />
+                    {fmtCostFull(cost.total_cost).slice(1)}
+                  </span>
+                )}
+              </div>
+              {session.cwd && (
+                <div className="flex items-center gap-1.5 text-xs text-gray-500 mt-2 min-w-0">
+                  <FolderOpen className="w-3 h-3 flex-shrink-0" />
+                  <span className="font-mono truncate" title={session.cwd}>
+                    {session.cwd}
+                  </span>
+                  <CopyButton text={session.cwd} />
+                </div>
               )}
-            </span>
-            {cost && cost.total_cost > 0 && (
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 bg-emerald-500/10 px-2 py-1 rounded">
-                <DollarSign className="w-3 h-3" />
-                {fmtCostFull(cost.total_cost).slice(1)}
-              </span>
-            )}
-          </div>
-          {session.cwd && (
-            <div className="flex items-center gap-1.5 text-xs text-gray-500 mt-2 min-w-0">
-              <FolderOpen className="w-3 h-3 flex-shrink-0" />
-              <span className="font-mono truncate" title={session.cwd}>
-                {session.cwd}
-              </span>
-              <CopyButton text={session.cwd} />
             </div>
-          )}
-        </div>
-        <button onClick={load} className="btn-ghost flex-shrink-0">
-          <RefreshCw className="w-4 h-4" />
-        </button>
-      </div>
+            <button onClick={load} className="btn-ghost flex-shrink-0">
+              <RefreshCw className="w-4 h-4" />
+            </button>
+          </div>
+        </>
+      )}
 
       {/* Waiting-for-input callout: WHY the session sits in the yellow Waiting
           state (awaiting_reason) and for how long. Reason-specific icon/label
@@ -1041,7 +1212,8 @@ export function SessionDetail() {
           legacy rows that predate the awaiting_reason column. Urgent reasons
           (permission prompt / interruption) render hotter amber than the calm
           idle-between-turns ones. */}
-      {isSessionAwaitingInput(session) &&
+      {!LEAN &&
+        isSessionAwaitingInput(session) &&
         (() => {
           const reason = sessionAwaitingReason(session);
           const cfg = reason ? AWAITING_REASON_CONFIG[reason] : null;
@@ -1049,8 +1221,7 @@ export function SessionDetail() {
           const urgent = cfg?.urgent ?? false;
           return (
             <div
-              // Lean phone layout: the reply bar already says it waits for you.
-              className={`${LEAN ? "hidden sm:flex" : "flex"} items-center gap-3 rounded-lg border px-4 py-2.5 ${
+              className={`flex items-center gap-3 rounded-lg border px-4 py-2.5 ${
                 urgent
                   ? "border-amber-500/40 bg-amber-500/[0.08]"
                   : "border-yellow-500/25 bg-yellow-500/[0.05]"
@@ -1137,13 +1308,15 @@ export function SessionDetail() {
       )}
 
       {/* Tab Navigation */}
-      <div className="flex items-center gap-1 border-b border-border">
+      <div
+        className={`flex items-center gap-1 border-b border-border ${LEAN ? "flex-shrink-0 overflow-x-auto no-scrollbar" : ""}`}
+      >
         <button
           onClick={() => {
             setActiveTab("agents");
             setTranscriptNotFound(false);
           }}
-          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
+          className={`flex items-center gap-2 font-medium border-b-2 transition-colors whitespace-nowrap ${TAB_SIZE} ${
             activeTab === "agents"
               ? "border-violet-500 text-violet-400"
               : "border-transparent text-gray-500 hover:text-gray-300"
@@ -1157,7 +1330,7 @@ export function SessionDetail() {
             setActiveTab("conversation");
             setTranscriptNotFound(false);
           }}
-          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
+          className={`flex items-center gap-2 font-medium border-b-2 transition-colors whitespace-nowrap ${TAB_SIZE} ${
             activeTab === "conversation"
               ? "border-violet-500 text-violet-400"
               : "border-transparent text-gray-500 hover:text-gray-300"
@@ -1171,14 +1344,14 @@ export function SessionDetail() {
             setActiveTab("timeline");
             setTranscriptNotFound(false);
           }}
-          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
+          className={`flex items-center gap-2 font-medium border-b-2 transition-colors whitespace-nowrap ${TAB_SIZE} ${
             activeTab === "timeline"
               ? "border-violet-500 text-violet-400"
               : "border-transparent text-gray-500 hover:text-gray-300"
           }`}
         >
           <List className="w-4 h-4" />
-          {t("detail.timeline", { shown: events.length, total: eventsTotal })}
+          {LEAN ? "Timeline" : t("detail.timeline", { shown: events.length, total: eventsTotal })}
         </button>
       </div>
 
@@ -1461,11 +1634,15 @@ export function SessionDetail() {
       )}
 
       {visitedTabs.has("conversation") && (
-        <div hidden={activeTab !== "conversation"}>
+        <div
+          hidden={activeTab !== "conversation"}
+          className={fillLayout ? "flex min-h-0 flex-1 flex-col" : undefined}
+        >
           <ConversationView
             sessionId={session.id}
             initialTranscriptId={pendingTranscriptId}
             onSubagentView={setSubagentView}
+            fill={fillLayout}
           />
         </div>
       )}
@@ -1579,7 +1756,11 @@ export function SessionDetail() {
           )}
         </div>
       )}
-      {LEAN && <SessionReply session={session} viewingSubagent={viewedSubagent !== null} />}
+      {LEAN && (
+        <div className={fillLayout ? "flex-shrink-0" : undefined}>
+          <SessionReply session={session} viewingSubagent={viewedSubagent !== null} />
+        </div>
+      )}
     </div>
   );
 }

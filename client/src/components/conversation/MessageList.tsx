@@ -773,12 +773,16 @@ export function MessageList({ messages, loading }: MessageListProps) {
 
   const lastSpoken = LEAN ? messages.map((m) => !!spokenText(m)).lastIndexOf(true) : -1;
 
+  // Sender of the last full row drawn (rows that draw nothing don't count); a chip or notice
+  // in between starts a new run.
+  let shownSender: string | null = null;
   return (
-    <div className="space-y-3">
+    <div className={LEAN ? "space-y-1" : "space-y-3"}>
       {messages.map((msg, idx) => {
         // Session lifecycle markers (e.g. /rename) render as a centered chip,
         // not as a user/assistant row.
         if (msg.type === "session_event") {
+          shownSender = null;
           return <SessionEventRow key={idx} title={msg.title} timestamp={msg.timestamp} />;
         }
 
@@ -802,8 +806,9 @@ export function MessageList({ messages, loading }: MessageListProps) {
                 isPeerMessage(b.text))
           );
         if (noticeOnly) {
+          shownSender = null;
           return (
-            <div key={idx} className="space-y-1 pl-11 pr-3">
+            <div key={idx} className={`space-y-1 pr-3 ${LEAN ? "pl-2.5 sm:pl-11" : "pl-11"}`}>
               {msg.content.map((b, bIdx) => renderNotice(b.text || "", bIdx))}
             </div>
           );
@@ -816,41 +821,57 @@ export function MessageList({ messages, loading }: MessageListProps) {
         const style = SENDER_STYLES[sender] ?? SENDER_STYLES.user;
         const SenderIcon = style.icon;
         const spoken = LEAN ? spokenText(msg) : "";
+        // Lean: a run of rows from one sender shows the name and time once, like a chat app.
+        const continued = LEAN && !msg.pending && shownSender === sender;
+        shownSender = sender;
 
         return (
           <div
             key={idx}
             data-pending={msg.pending ? "true" : undefined}
-            className={`relative flex gap-3 rounded-xl px-3 py-2.5 hover:bg-surface-2/30 transition-colors before:absolute before:left-0 before:top-3 before:bottom-3 before:w-0.5 before:rounded-full before:opacity-60 ${style.accentBar}${msg.pending && msg.sendState !== "failed" ? " opacity-60" : ""}`}
+            className={`relative flex rounded-xl hover:bg-surface-2/30 ${LEAN ? `gap-3 px-2.5 sm:px-3 ${continued ? "py-1" : "mt-3 py-2 sm:py-2.5"}` : "gap-3 px-3 py-2.5"} transition-colors before:absolute before:left-0 before:top-3 before:bottom-3 before:w-0.5 before:rounded-full before:opacity-60 ${style.accentBar}${msg.pending && msg.sendState !== "failed" ? " opacity-60" : ""}`}
           >
             {/* Avatar */}
             <div
-              className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center mt-0.5 shadow-sm ${style.avatarRing}`}
+              // Lean phone layout: no avatar column, so text gets the full width.
+              className={`flex-shrink-0 w-8 h-8 rounded-full items-center justify-center mt-0.5 shadow-sm ${LEAN ? (continued ? "hidden sm:flex sm:invisible" : "hidden sm:flex") : "flex"} ${style.avatarRing}`}
             >
               <SenderIcon className="w-4 h-4" />
             </div>
 
             {/* Message body */}
-            <div className="flex-1 min-w-0 space-y-2">
-              {/* Header line */}
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className={`text-xs font-semibold tracking-wide ${style.headerText}`}>
-                  {style.label}
+            <div className={`flex-1 min-w-0 space-y-2 ${continued && spoken ? "pr-7" : ""}`}>
+              {/* On a continued run the small Listen button sits in the row's corner. */}
+              {continued && spoken && (
+                <span className="absolute right-2 top-1">
+                  <ListenButton text={spoken} />
                 </span>
+              )}
+              {/* Header line (left out on a continued run) */}
+              <div className={`items-center gap-2 flex-wrap ${continued ? "hidden" : "flex"}`}>
+                {!continued && (
+                  <span className={`text-xs font-semibold tracking-wide ${style.headerText}`}>
+                    {style.label}
+                  </span>
+                )}
                 {msg.model && (
-                  <span className="text-[10px] text-gray-400 font-mono bg-surface-3/60 border border-surface-3 rounded px-1.5 py-0.5">
+                  <span
+                    className={`text-[10px] text-gray-400 font-mono bg-surface-3/60 border border-surface-3 rounded px-1.5 py-0.5 ${LEAN ? "hidden sm:inline" : ""}`}
+                  >
                     {formatModelName(msg.model)}
                   </span>
                 )}
                 {msg.usage && (
-                  <span className="text-[10px] text-gray-500 font-mono inline-flex items-center gap-1">
+                  <span
+                    className={`text-[10px] text-gray-500 font-mono items-center gap-1 ${LEAN ? "hidden sm:inline-flex" : "inline-flex"}`}
+                  >
                     <span className="text-emerald-300/70">↓ {fmt(msg.usage.input_tokens)}</span>
                     <span className="text-gray-700">·</span>
                     <span className="text-orange-300/70">↑ {fmt(msg.usage.output_tokens)}</span>
                   </span>
                 )}
                 {msg.pending && <SendState msg={msg} />}
-                {msg.timestamp && !msg.pending && (
+                {msg.timestamp && !msg.pending && !continued && (
                   <span className="text-[10px] text-gray-600 ml-auto font-mono">
                     {formatLocalTime(msg.timestamp)}
                   </span>

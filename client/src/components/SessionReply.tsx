@@ -24,8 +24,8 @@
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronUp, Cpu, Loader2, Send, Square, X, Zap } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowUp, Check, Cpu, Loader2, Square, SquareTerminal, X, Zap } from "lucide-react";
 import { useNavigate } from "react-router";
 import { api } from "../lib/api";
 import { startingPath } from "./StartingTasks";
@@ -408,21 +408,6 @@ export function SessionReply({
 
   const recorded = claudeModelOf(session.model);
   const ended = !inTmux && !live && !elsewhere;
-  /** The agent's state, in the reply box's top-right corner (tmux sessions). */
-  const statusTag =
-    inTmux && !ending && !confirming ? (
-      <span className="pointer-events-none absolute right-2 top-1.5 z-10 inline-flex items-center gap-1 text-[11px]">
-        {working ? (
-          <span className="inline-flex items-center gap-1 font-medium text-violet-300">
-            <Loader2 className="h-3 w-3 animate-spin" /> Working…
-          </span>
-        ) : asking ? (
-          <span className="font-medium text-amber-300">Asking you</span>
-        ) : (
-          <span className="text-emerald-400">Waiting for you</span>
-        )}
-      </span>
-    ) : null;
   const canPick = !isCodex && !ending && !confirming && (inTmux || ended);
   const pick = (model: string) => {
     setNote(null);
@@ -454,16 +439,27 @@ export function SessionReply({
     <button
       type="button"
       aria-expanded={picking}
+      aria-label={viewingSubagent ? "Main model" : "Model"}
+      title={viewingSubagent ? "Main model" : "Model"}
       disabled={busy}
       onClick={() => {
         setPicking((p) => !p);
         setNote(null);
       }}
-      className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-gray-300 disabled:opacity-40"
+      className={`${TOOL_BTN} ${picking ? "border-accent/60 text-gray-100" : ""}`}
     >
-      <Cpu className="h-3 w-3" /> {viewingSubagent ? "Main model" : "Model"}
+      <Cpu className="h-4 w-4" />
+      <span className="hidden sm:inline">{viewingSubagent ? "Main model" : "Model"}</span>
     </button>
   );
+
+  // The reply box grows with its text (one line when empty), up to 40% of the screen.
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight + 2, Math.round(window.innerHeight * 0.4))}px`;
+  }, [text]);
 
   const stop = () =>
     run(async () => {
@@ -521,51 +517,63 @@ export function SessionReply({
             </div>
           </>
         ) : inTmux ? (
-          // The state is shown in the reply box (statusTag), so the buttons get the whole row
-          // and slide sideways when they don't fit a phone screen.
-          <div className="no-scrollbar -mx-1 flex min-w-0 flex-1 overflow-x-auto px-1">
-            <div className="ml-auto flex shrink-0 gap-1.5 whitespace-nowrap">
+          // One line: the agent's state, then small tool buttons (text labels from sm up).
+          <>
+            <span className="min-w-0 flex-1 truncate">
+              {working ? (
+                <span className="inline-flex items-center gap-1.5 font-medium text-violet-300">
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> Working…
+                </span>
+              ) : asking ? (
+                <span className="font-medium text-amber-300">Asking you</span>
+              ) : (
+                <span className="text-emerald-400">Waiting for you</span>
+              )}
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
               {working && (
                 <button
                   type="button"
                   disabled={busy}
                   title="Ctrl+X Ctrl+S: end the current turn and send your queued message now"
                   onClick={() => void pressKeys(["C-x", "C-s"])}
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 disabled:opacity-40 ${
+                  className={`inline-flex h-9 items-center gap-1 rounded-full border px-3 font-medium disabled:opacity-40 ${
                     queued
-                      ? "border-accent bg-accent/15 text-gray-100"
+                      ? "border-accent bg-accent/20 text-gray-100"
                       : "border-border text-gray-300"
                   }`}
                 >
-                  <Zap className="h-3 w-3" /> Send now
+                  <Zap className="h-3.5 w-3.5" /> Send now
                 </button>
               )}
               {modelButton}
               <button
                 type="button"
-                disabled={busy}
-                onClick={() => askDone("end")}
-                className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-gray-300 disabled:opacity-40"
-              >
-                <Check className="h-3 w-3" /> Done
-              </button>
-              <button
-                type="button"
+                aria-label="Screen"
+                title={showScreen ? "Hide the screen" : "Show the screen"}
+                aria-pressed={showScreen}
                 onClick={() => {
                   autoOpened.current = false;
                   setShowScreen((s) => !s);
                 }}
-                className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-gray-300"
+                className={`${TOOL_BTN} ${showScreen ? "border-accent/60 text-gray-100" : ""}`}
               >
-                {showScreen ? (
-                  <ChevronDown className="h-3 w-3" />
-                ) : (
-                  <ChevronUp className="h-3 w-3" />
-                )}
-                Screen
+                <SquareTerminal className="h-4 w-4" />
+                <span className="hidden sm:inline">Screen</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Done"
+                title="Done: end the agent"
+                disabled={busy}
+                onClick={() => askDone("end")}
+                className={TOOL_BTN}
+              >
+                <Check className="h-4 w-4" />
+                <span className="hidden sm:inline">Done</span>
               </button>
             </div>
-          </div>
+          </>
         ) : live ? (
           <>
             <span className="text-emerald-400">Running here · replies go straight to it</span>
@@ -709,8 +717,7 @@ export function SessionReply({
       {!elsewhere && (
         <div className="flex items-end gap-2">
           <AttachButton att={att} />
-          <div className="relative flex min-w-0 flex-1">
-            {statusTag}
+          <div className="flex min-w-0 flex-1">
             <textarea
               ref={textRef}
               value={text}
@@ -719,7 +726,7 @@ export function SessionReply({
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
               }}
-              rows={2}
+              rows={1}
               placeholder={
                 freeText !== null
                   ? "Type your answer…"
@@ -727,13 +734,8 @@ export function SessionReply({
                     ? "Reply or steer…"
                     : "Continue this session…"
               }
-              className={`min-h-[2.75rem] flex-1 resize-y rounded-lg border bg-surface-1 px-3 py-2 text-[15px] text-gray-100 placeholder:text-gray-600 focus:outline-none focus:ring-1 focus:ring-accent ${
-                inTmux && working
-                  ? "border-violet-500/50"
-                  : inTmux && asking
-                    ? "border-amber-500/50"
-                    : "border-border"
-              } ${statusTag ? "pr-24" : ""}`}
+              // Grows with what is typed (see the effect above), up to 40% of the screen.
+              className="min-h-[2.75rem] flex-1 resize-none overflow-y-auto rounded-2xl border border-border bg-surface-1 px-3.5 py-2.5 text-[15px] leading-snug text-gray-100 placeholder:text-gray-600 focus:border-accent/60 focus:outline-none"
             />
           </div>
           <button
@@ -747,9 +749,9 @@ export function SessionReply({
               (!text.trim() && att.files.length === 0)
             }
             aria-label="Send"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-accent text-white disabled:opacity-40"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-white disabled:opacity-40"
           >
-            <Send className="h-4 w-4" />
+            <ArrowUp className="h-5 w-5" />
           </button>
         </div>
       )}
@@ -760,6 +762,10 @@ export function SessionReply({
     </div>
   );
 }
+
+/** Small tool button of the reply bar: an icon on phones, icon and label from `sm` up. */
+const TOOL_BTN =
+  "inline-flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-full border border-border px-2.5 text-gray-300 disabled:opacity-40";
 
 /** The agent's question or approval menu, read off its screen, as buttons. */
 function MenuCard({

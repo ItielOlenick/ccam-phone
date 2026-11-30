@@ -229,6 +229,9 @@ const POLL_INTERVAL_MS = 3000;
  */
 const TRANSCRIPTS_REFRESH_MS = 15000;
 
+/** Window event that asks an open chat (chat layout) to reload its newest messages. */
+export const REFRESH_CHAT_EVENT = "ccam:refresh-chat";
+
 /** Props for {@link ConversationView}. */
 interface ConversationViewProps {
   /** Session whose transcripts are shown. */
@@ -240,6 +243,11 @@ interface ConversationViewProps {
   initialTranscriptId?: string | null;
   /** Told which subagent is on screen and the model of its last reply; null on the main agent. */
   onSubagentView?: (view: SubagentView | null) => void;
+  /**
+   * Chat-app layout: the list fills the parent's height and scrolls on its own, and the toolbar
+   * keeps only what is needed (transcript picker, sync state, a refresh icon).
+   */
+  fill?: boolean;
 }
 
 /** The subagent shown in the conversation; `model` is null until its first reply is loaded. */
@@ -261,6 +269,7 @@ export function ConversationView({
   sessionId,
   initialTranscriptId,
   onSubagentView,
+  fill = false,
 }: ConversationViewProps) {
   const { t } = useTranslation("sessions");
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
@@ -634,6 +643,14 @@ export function ConversationView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, selectedTranscript, applyLatest]);
 
+  // The session header's Refresh (chat layout has no toolbar of its own) reloads the chat too.
+  useEffect(() => {
+    if (!fill) return;
+    const onRefresh = () => void refresh();
+    window.addEventListener(REFRESH_CHAT_EVENT, onRefresh);
+    return () => window.removeEventListener(REFRESH_CHAT_EVENT, onRefresh);
+  }, [fill, refresh]);
+
   // Scroll-up to load history
   const loadHistory = useCallback(async () => {
     if (historyLoadingRef.current || !hasMore) return;
@@ -800,11 +817,16 @@ export function ConversationView({
   }, [loading, scrollToBottom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="relative flex flex-col" style={{ minHeight: 0 }}>
+    <div
+      className={`relative flex flex-col ${fill ? "min-h-0 flex-1" : ""}`}
+      style={{ minHeight: 0 }}
+    >
       {/* Toolbar - always rendered after the initial load so users can
           refresh even when no messages have streamed yet. */}
-      {!loading && (
-        <div className="flex items-center gap-3 mb-3 flex-shrink-0">
+      {!loading && (!fill || transcripts.length > 1 || sync) && (
+        <div
+          className={`flex items-center flex-shrink-0 ${fill ? "gap-2 mb-1.5 min-h-[1.75rem]" : "gap-3 mb-3"}`}
+        >
           {transcripts.length > 1 && (
             <div className="relative">
               <select
@@ -821,10 +843,12 @@ export function ConversationView({
               <ChevronDown className="w-3.5 h-3.5 text-gray-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           )}
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-gray-500 font-mono bg-surface-2 border border-surface-3 rounded-md px-2 py-1">
-            <MessagesSquare className="w-3 h-3" />
-            {total} message{total !== 1 ? "s" : ""}
-          </span>
+          {!fill && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-gray-500 font-mono bg-surface-2 border border-surface-3 rounded-md px-2 py-1">
+              <MessagesSquare className="w-3 h-3" />
+              {total} message{total !== 1 ? "s" : ""}
+            </span>
+          )}
           {sync && (
             <span
               data-testid="conversation-sync"
@@ -850,10 +874,16 @@ export function ConversationView({
             disabled={refreshing || loading}
             title="Refresh conversation"
             aria-label="Refresh conversation"
-            className="inline-flex items-center gap-1.5 text-[11px] text-gray-400 hover:text-gray-200 bg-surface-2 border border-surface-3 hover:border-violet-500/30 rounded-md px-2 py-1 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className={`inline-flex items-center gap-1.5 text-[11px] text-gray-400 hover:text-gray-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+              fill
+                ? "ml-auto h-7 w-7 justify-center rounded-full"
+                : "bg-surface-2 border border-surface-3 hover:border-violet-500/30 rounded-md px-2 py-1"
+            }`}
           >
-            <RefreshCw className={`w-3 h-3 ${refreshing ? "animate-spin" : ""}`} />
-            Refresh
+            <RefreshCw
+              className={`${fill ? "w-3.5 h-3.5" : "w-3 h-3"} ${refreshing ? "animate-spin" : ""}`}
+            />
+            {!fill && "Refresh"}
           </button>
         </div>
       )}
@@ -870,8 +900,8 @@ export function ConversationView({
         ref={scrollContainerRef}
         onScroll={handleScroll}
         data-testid="transcript-scroll-container"
-        className="flex-1 overflow-y-auto"
-        style={{ maxHeight: "calc(100vh - 320px)", minHeight: 200 }}
+        className={`flex-1 overflow-y-auto ${fill ? "min-h-0 overscroll-contain" : ""}`}
+        style={fill ? undefined : { maxHeight: "calc(100vh - 320px)", minHeight: 200 }}
       >
         <div ref={historySentinelRef} aria-hidden="true" className="h-px" />
         {/* History loading indicator */}

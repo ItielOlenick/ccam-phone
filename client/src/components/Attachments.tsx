@@ -85,7 +85,7 @@ export function AttachButton({ att }: { att: ReturnType<typeof useAttachments> }
         type="button"
         onClick={() => input.current?.click()}
         aria-label="Attach files"
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-1 text-gray-300"
+        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-surface-1 text-gray-300"
       >
         {att.uploading > 0 ? (
           <Loader2 className="h-4 w-4 animate-spin" />
