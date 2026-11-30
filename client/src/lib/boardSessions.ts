@@ -8,13 +8,16 @@
 
 import { api } from "./api";
 import { mergeFreshestById } from "./merge-by-id";
+import { readOffline, writeOffline } from "./offlineCache";
 import type { Session } from "./types";
 
 let cache: Session[] | null = null;
 
 /** The last loaded list, or null before the first load. */
 export function cachedBoardSessions(): Session[] | null {
-  return cache;
+  if (cache) return cache;
+  const saved = readOffline<Session[]>("board:sessions");
+  return Array.isArray(saved) ? saved : null;
 }
 
 /** Load live sessions plus the most recent ended ones. */
@@ -31,5 +34,6 @@ export async function loadBoardSessions(): Promise<Session[]> {
     error.sessions,
     abandoned.sessions
   );
+  writeOffline("board:sessions", cache);
   return cache;
 }

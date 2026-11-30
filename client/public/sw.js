@@ -6,7 +6,13 @@
 // Bump this any time the SW logic changes - old clients will install the new
 // SW, drop their existing caches in `activate`, and `skipWaiting` so the
 // freshly-built bundle starts being served on the very next request.
+// Kept at v2 on purpose: a new name would drop the cached bundles and make the phone download
+// them all again; the navigation change below needs no cache reset.
 const CACHE_NAME = "dashboard-v2";
+/** Cache key of the app shell (index.html), the same for every route. */
+const SHELL_KEY = "/__app-shell";
+/** How long opening the app waits for the network before using the saved shell. */
+const NAV_TIMEOUT_MS = 2500;
 
 self.addEventListener("install", () => {
   // No pre-cache: network-first below means the cache fills lazily, and
@@ -59,7 +65,52 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Everything else (navigations, sw.js, manifest, icons, root /): network-first
+  // Opening the app (a page navigation): network-first, but on a slow connection the saved
+  // shell is used after NAV_TIMEOUT_MS while the network copy still lands in the cache for next
+  // time. Every route serves the same shell, so one copy is kept under SHELL_KEY.
+  if (request.mode === "navigate") {
+    const network = fetch(request).then((response) => {
+      if (response.ok && response.type === "basic") {
+        const clone = response.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(SHELL_KEY, clone));
+      }
+      return response;
+    });
+    event.waitUntil(network.catch(() => undefined));
+    event.respondWith(
+      new Promise((resolve) => {
+        let settled = false;
+        const finish = (response) => {
+          if (settled || !response) return false;
+          settled = true;
+          resolve(response);
+          return true;
+        };
+        const fromCache = () =>
+          caches
+            .match(SHELL_KEY)
+            .then((c) => c || caches.match(request))
+            .then((c) => c || caches.match("/"));
+        const timer = setTimeout(() => {
+          fromCache().then((c) => finish(c));
+        }, NAV_TIMEOUT_MS);
+        network
+          .then((response) => {
+            clearTimeout(timer);
+            finish(response);
+          })
+          .catch(() => {
+            clearTimeout(timer);
+            fromCache().then((c) => {
+              if (!finish(c)) finish(Response.error());
+            });
+          });
+      })
+    );
+    return;
+  }
+
+  // Everything else (sw.js, manifest, icons): network-first
   // with cache fallback. The user always gets the freshest UI while online and
   // a sensible fallback when offline.
   event.respondWith(

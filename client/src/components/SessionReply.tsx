@@ -44,7 +44,8 @@ import { losable, useSessionTimers } from "../lib/timers";
 import { JOB_TONE, dueTime, nextJobFor, useJobs } from "../lib/jobs";
 import { buildAskCard } from "../lib/askCard";
 import { newSendId, readDraft, showsAsMessage, useDraft, usePendingSends } from "../lib/drafts";
-import { sendText, sendVia, typeOnce } from "../lib/outbox";
+import { isConnectionError, sendText, sendVia, typeOnce } from "../lib/outbox";
+import { readOffline, writeOffline } from "../lib/offlineCache";
 import type { AskCard, PendingQuestion } from "../lib/askCard";
 import type { Session, WSMessage } from "../lib/types";
 
@@ -104,7 +105,11 @@ export function SessionReply({
   const [runs, setRuns] = useState<RunHandle[]>([]);
   // The screen opens on its own when the agent is asking (a question, menu or approval);
   // otherwise it stays folded so the conversation above is readable.
-  const [screen, setScreen] = useState<string | null>(null);
+  // A page opened without a connection still knows the session ran in tmux last time (sends then
+  // wait in the outbox). Only that is saved, not the screen: an old menu must never be answered.
+  const [screen, setScreen] = useState<string | null>(() =>
+    readOffline<boolean>(`tmux:${session.id}`) ? "" : null
+  );
   // A menu on screen (AskUserQuestion, permission or trust prompt) is shown as buttons; the
   // raw screen opens on its own only when the agent is asking something that isn't a menu.
   const [pendingQ, setPendingQ] = useState<PendingQuestion[] | null>(null);
@@ -193,7 +198,11 @@ export function SessionReply({
       const res = await api.terminal.get(session.id, 60);
       setScreen(res.screen);
       setPendingQ(res.question?.questions ?? null);
-    } catch {
+      writeOffline(`tmux:${session.id}`, true);
+    } catch (err) {
+      // No answer says nothing about tmux: keep what is shown until the server says otherwise.
+      if (isConnectionError(err)) return;
+      writeOffline(`tmux:${session.id}`, false);
       setScreen(null); // not in tmux (or tmux unavailable)
     }
   }, [session.id]);

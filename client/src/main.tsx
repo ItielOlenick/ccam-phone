@@ -172,6 +172,7 @@ import "@fontsource/jetbrains-mono/latin-400.css";
 import "@fontsource/jetbrains-mono/latin-500.css";
 import App from "./App";
 import { resumeOutbox } from "./lib/outbox";
+import { warmOfflineCache } from "./lib/offlineCache";
 import "./i18n";
 import "./index.css";
 
@@ -216,9 +217,26 @@ if ("serviceWorker" in navigator) {
 const root = document.getElementById("root");
 if (!root) throw new Error("Root element not found");
 
+// A page from an older build may ask for a code chunk the server no longer has (the shell can be
+// served from the offline copy). Reload once to get the current build.
+window.addEventListener("vite:preloadError", (event) => {
+  try {
+    const last = Number(sessionStorage.getItem("ccam_chunk_reload") || 0);
+    if (Date.now() - last < 30_000) return;
+    sessionStorage.setItem("ccam_chunk_reload", String(Date.now()));
+  } catch {
+    /* storage blocked: reload anyway */
+  }
+  event.preventDefault();
+  window.location.reload();
+});
+
 resumeOutbox();
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>
-);
+// Read the saved copies first (bounded), so pages paint them on their first render.
+void warmOfflineCache().then(() => {
+  createRoot(root).render(
+    <StrictMode>
+      <App />
+    </StrictMode>
+  );
+});

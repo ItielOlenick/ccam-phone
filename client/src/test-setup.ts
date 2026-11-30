@@ -142,6 +142,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach } from "vitest";
 import "./i18n/index";
 import i18n from "i18next";
+import { __resetOfflineCacheForTests } from "./lib/offlineCache";
 
 /**
  * In-memory `Storage` implementation for tests. Node 26 exposes a process-level `localStorage`
@@ -198,4 +199,6 @@ beforeEach(() => {
 /** Unmount rendered trees and reset the document between tests. */
 afterEach(() => {
   cleanup();
+  // Saved chats and session headers must not leak from one test into the next.
+  __resetOfflineCacheForTests();
 });

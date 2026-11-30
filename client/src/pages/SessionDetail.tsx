@@ -284,6 +284,8 @@ import {
   Workflow,
   Hourglass,
 } from "lucide-react";
+import { readSavedHeader, saveHeader, startEarlyTranscript } from "../lib/chatCache";
+import { isConnectionError } from "../lib/outbox";
 import { api } from "../lib/api";
 import { useUrlTab } from "../hooks/usePageShortcuts";
 import { usePaletteAction } from "../components/PaletteActionProvider";
@@ -382,6 +384,9 @@ export function SessionDetail() {
   const { t: wfT } = useTranslation("workflows");
   const [scope] = useDataScope();
   const [session, setSession] = useState<Session | null>(null);
+  const shownSessionIdRef = useRef<string | null>(null);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  shownSessionIdRef.current = session?.id ?? null;
   const [agents, setAgents] = useState<Agent[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowRun[]>([]);
   const [events, setEvents] = useState<DashboardEvent[]>([]);
@@ -490,11 +495,22 @@ export function SessionDetail() {
     const requestedId = id;
     const sequence = ++loadSequenceRef.current;
     try {
-      const [data, costData] = await Promise.all([
-        api.sessions.get(requestedId, { events: false }),
-        api.pricing.sessionCost(requestedId).catch(() => null),
-      ]);
+      // Cost arrives on its own; the page doesn't wait for it.
+      api.pricing
+        .sessionCost(requestedId)
+        .then((costData) => {
+          if (sequence === loadSequenceRef.current && routeIdRef.current === requestedId) {
+            setCost(costData);
+          }
+        })
+        .catch(() => undefined);
+      const data = await api.sessions.get(requestedId, { events: false });
       if (sequence !== loadSequenceRef.current || routeIdRef.current !== requestedId) return;
+      saveHeader(requestedId, {
+        session: data.session,
+        agents: data.agents,
+        workflows: data.workflows || [],
+      });
       if (data.session.id !== requestedId) {
         navigate(
           {
@@ -507,17 +523,35 @@ export function SessionDetail() {
       setSession(data.session);
       setAgents(data.agents);
       setWorkflows(data.workflows || []);
-      setCost(costData);
       setError(null);
     } catch (err) {
       if (sequence !== loadSequenceRef.current || routeIdRef.current !== requestedId) return;
+      // A failed refresh keeps the page that is already shown (it refreshes again on its own);
+      // only a page with nothing to show says so, and tries again shortly.
+      if (shownSessionIdRef.current === requestedId) return;
       setError(err instanceof Error ? err.message : t("detail.failedLoad"));
+      if (isConnectionError(err)) {
+        retryTimerRef.current = setTimeout(() => {
+          if (routeIdRef.current === requestedId) void loadRef.current?.();
+        }, 4000);
+      }
     } finally {
       if (sequence === loadSequenceRef.current && routeIdRef.current === requestedId) {
         setLoading(false);
       }
     }
   }, [id, navigate, scope, t]);
+
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  useEffect(() => {
+    const again = () => void loadRef.current?.();
+    window.addEventListener("online", again);
+    return () => {
+      window.removeEventListener("online", again);
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    };
+  }, []);
 
   usePaletteAction("page.refresh", () => {
     void load();
@@ -543,8 +577,19 @@ export function SessionDetail() {
   });
 
   useEffect(() => {
+    // Paint the saved header at once and start the chat's first request next to this one.
+    if (id) {
+      const saved = readSavedHeader(id);
+      if (saved && routeIdRef.current === id && shownSessionIdRef.current !== id) {
+        setSession(saved.session);
+        setAgents(saved.agents);
+        setWorkflows(saved.workflows);
+        setLoading(false);
+      }
+      startEarlyTranscript(id);
+    }
     load();
-  }, [load]);
+  }, [load, id]);
 
   // Load transcripts list (for Agent → Conversation navigation ID mapping)
   useEffect(() => {
@@ -904,7 +949,7 @@ export function SessionDetail() {
     );
   }
 
-  if (error || !session) {
+  if (!session) {
     return (
       <div className="text-center py-20">
         <p className="text-red-400 mb-2">{error || t("detail.notFound")}</p>

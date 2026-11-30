@@ -101,7 +101,10 @@ describe("a message sent from the reply box", () => {
   });
 
   it("is still shown after leaving the page and coming back, and only on its own session", async () => {
-    mocks.transcript.mockResolvedValue(page([reply], 10));
+    // Like the server: asked for lines after the saved copy, there are none.
+    mocks.transcript.mockImplementation((_id: string, params?: { after?: number }) =>
+      Promise.resolve(params?.after ? page([], 10) : page([reply], 10))
+    );
     addPendingSend("s", "steer left");
     const first = render(<ConversationView sessionId="s" />);
     await screen.findByText("steer left");

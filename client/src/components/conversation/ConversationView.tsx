@@ -208,6 +208,12 @@ import { eventBus } from "../../lib/eventBus";
 import { isRemoteDataRefreshMessage } from "../../lib/remoteDataEvents";
 import { MessageList } from "./MessageList";
 import { settlePendingSends, usePendingSends } from "../../lib/drafts";
+import {
+  readSavedChat,
+  saveChat,
+  takeEarlyTranscript,
+  type ChatBoundary,
+} from "../../lib/chatCache";
 import type { TranscriptMessage, TranscriptInfo, WSMessage } from "../../lib/types";
 
 /**
@@ -291,6 +297,39 @@ export function ConversationView({
   // Refresh-button spinner state - separate from initial `loading` so the
   // existing skeleton doesn't blink during a manual refresh.
   const [refreshing, setRefreshing] = useState(false);
+  /**
+   * "updating": a saved copy is on screen while new lines load; "offline": the last request
+   * failed, so what is shown may be behind. Null when the list is current.
+   */
+  const [sync, setSync] = useState<null | "updating" | "offline">(null);
+  // The list as last set, updated at once (not on render), so batch positions are always counted
+  // against the right length.
+  const messagesRef = useRef<TranscriptMessage[]>([]);
+  // Where each loaded batch starts and its transcript line: the saved copy may only be cut there.
+  const boundariesRef = useRef<ChatBoundary[]>([]);
+  const putMessages = useCallback((next: TranscriptMessage[]) => {
+    messagesRef.current = next;
+    setMessages(next);
+  }, []);
+  /** Replace the list with a freshly loaded newest window. */
+  const applyLatest = useCallback(
+    (result: {
+      messages: TranscriptMessage[];
+      total: number;
+      has_more: boolean;
+      first_line: number;
+      last_line: number;
+    }) => {
+      putMessages(result.messages);
+      boundariesRef.current = [{ index: 0, line: result.first_line }];
+      setTotal(result.total);
+      setHasMore(result.has_more);
+      lastLineRef.current = result.last_line;
+      firstLineRef.current = result.first_line;
+      latestMessageIdRef.current = result.messages[result.messages.length - 1]?.id || null;
+    },
+    [putMessages]
+  );
 
   // Load available transcript list (also rescanned on a short interval so
   // newly-spawned subagents appear in the dropdown without a page reload).
@@ -320,31 +359,81 @@ export function ConversationView({
     }
   }, [initialTranscriptId]);
 
-  // Initial load: fetch the latest N messages
+  // Initial load. A saved copy is shown at once and only lines after it are fetched; without
+  // one, the latest N messages are fetched (taking the request the session page started early).
   useEffect(() => {
     let cancelled = false;
+    const agentId = selectedTranscript || undefined;
 
     async function load() {
-      try {
-        setError(null);
-        setLoading(true);
-        setShowNewMsg(false);
-        const result = await api.sessions.transcript(sessionId, {
-          agent_id: selectedTranscript || undefined,
-          limit: 50,
-        });
-        if (cancelled) return;
-        setMessages(result.messages);
+      setError(null);
+      setShowNewMsg(false);
+      const saved = readSavedChat(viewing);
+      if (saved) {
+        putMessages(saved.messages);
+        boundariesRef.current = [{ index: 0, line: saved.firstLine }];
         setMessagesOf(viewing);
-        setTotal(result.total);
-        setHasMore(result.has_more);
-        lastLineRef.current = result.last_line;
-        firstLineRef.current = result.first_line;
-        latestMessageIdRef.current = result.messages[result.messages.length - 1]?.id || null;
+        setTotal(saved.total);
+        setHasMore(saved.hasMore);
+        lastLineRef.current = saved.lastLine;
+        firstLineRef.current = saved.firstLine;
+        latestMessageIdRef.current = saved.messages[saved.messages.length - 1]?.id || null;
+        setLoading(false);
+        setSync("updating");
+        scrollToBottom();
+        // Hold other fetches until the catch-up lands, so nothing is appended twice.
+        fetchingRef.current = true;
+        try {
+          const delta = await api.sessions.transcript(sessionId, {
+            agent_id: agentId,
+            after: saved.lastLine,
+            limit: 50,
+          });
+          if (cancelled) return;
+          if (delta.has_more || delta.refresh) {
+            // Far behind (or a provider without stable cursors): start from the newest window.
+            const latest = await api.sessions.transcript(sessionId, {
+              agent_id: agentId,
+              limit: 50,
+            });
+            if (cancelled) return;
+            applyLatest(latest);
+          } else if (delta.messages.length > 0) {
+            boundariesRef.current = [
+              ...boundariesRef.current,
+              { index: messagesRef.current.length, line: delta.first_line },
+            ];
+            putMessages([...messagesRef.current, ...delta.messages]);
+            lastLineRef.current = delta.last_line;
+            latestMessageIdRef.current =
+              delta.messages[delta.messages.length - 1]?.id || latestMessageIdRef.current;
+          }
+          setSync(null);
+        } catch {
+          if (!cancelled) setSync("offline");
+        } finally {
+          fetchingRef.current = false;
+          if (!cancelled && pendingFetchRef.current) {
+            pendingFetchRef.current = false;
+            setTimeout(() => fetchNewMessagesRef.current?.(), 0);
+          }
+        }
+        return;
+      }
+      try {
+        setLoading(true);
+        const early = !agentId ? takeEarlyTranscript(sessionId) : null;
+        const result = await (early ??
+          api.sessions.transcript(sessionId, { agent_id: agentId, limit: 50 }));
+        if (cancelled) return;
+        applyLatest(result);
+        setMessagesOf(viewing);
+        setSync(null);
       } catch (err) {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : "Failed to load transcript");
-        setMessages([]);
+        putMessages([]);
+        boundariesRef.current = [];
         setMessagesOf(viewing);
         setTotal(0);
       } finally {
@@ -356,7 +445,17 @@ export function ConversationView({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, selectedTranscript, viewing]);
+  }, [sessionId, selectedTranscript, viewing, putMessages, applyLatest]);
+
+  // Save what is shown (the newest part) for the next visit.
+  useEffect(() => {
+    if (loading || messagesOf !== viewing) return;
+    saveChat(viewing, messagesRef.current, boundariesRef.current, {
+      lastLine: lastLineRef.current,
+      hasMore,
+      total,
+    });
+  }, [loading, messagesOf, viewing, messages, hasMore, total]);
 
   // Incrementally load new messages. Two modes:
   //   - bootstrap (lastLineRef === 0): the initial load saw an empty
@@ -382,6 +481,7 @@ export function ConversationView({
         ...(wasBootstrap ? {} : { after: lastLineRef.current }),
         limit: 50,
       });
+      setSync(null);
       if (result.messages.length === 0) return;
 
       lastLineRef.current = result.last_line;
@@ -395,22 +495,27 @@ export function ConversationView({
       if (wasBootstrap) {
         // Seed the view in a single render so the user sees the whole
         // catch-up batch instead of a blank panel followed by a partial one.
-        setMessages(result.messages);
+        putMessages(result.messages);
+        boundariesRef.current = [{ index: 0, line: result.first_line }];
         firstLineRef.current = result.first_line;
         setHasMore(result.has_more);
       } else if (result.refresh) {
-        setMessages((prev) => {
-          const incomingIds = new Set(
-            result.messages.map((message) => message.id).filter((id): id is string => !!id)
-          );
-          return [
-            ...prev.filter((message) => !message.id || !incomingIds.has(message.id)),
-            ...result.messages,
-          ];
-        });
+        const incomingIds = new Set(
+          result.messages.map((message) => message.id).filter((id): id is string => !!id)
+        );
+        putMessages([
+          ...messagesRef.current.filter((message) => !message.id || !incomingIds.has(message.id)),
+          ...result.messages,
+        ]);
+        // Merged in place: only the list's own start is a known cut point now.
+        boundariesRef.current = [{ index: 0, line: firstLineRef.current }];
         setHasMore((current) => current || result.has_more);
       } else {
-        setMessages((prev) => [...prev, ...result.messages]);
+        boundariesRef.current = [
+          ...boundariesRef.current,
+          { index: messagesRef.current.length, line: result.first_line },
+        ];
+        putMessages([...messagesRef.current, ...result.messages]);
       }
       setTotal(result.total);
 
@@ -423,7 +528,8 @@ export function ConversationView({
         setShowNewMsg(true);
       }
     } catch {
-      // Non-fatal
+      // Non-fatal; say the list may be behind while the tab is in view.
+      if (document.visibilityState === "visible") setSync("offline");
     } finally {
       fetchingRef.current = false;
       // Drain a queued trigger if one arrived during the fetch.
@@ -435,6 +541,8 @@ export function ConversationView({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, selectedTranscript]);
+  const fetchNewMessagesRef = useRef<(() => Promise<void>) | null>(null);
+  fetchNewMessagesRef.current = fetchNewMessages;
 
   // WebSocket subscription: refetch on transcript events and session updates.
   // Cursor's native chat watcher emits session_updated as soon as a prompt is
@@ -502,14 +610,25 @@ export function ConversationView({
 
   // Manual refresh - surfaces a control in the toolbar so users can force
   // a sync without reloading the page.
+  // It reloads the newest window from scratch (not just new lines), so it also repairs a saved
+  // copy that went out of step with the transcript.
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await fetchNewMessages();
+      const result = await api.sessions.transcript(sessionId, {
+        agent_id: selectedTranscript || undefined,
+        limit: 50,
+      });
+      applyLatest(result);
+      setSync(null);
+      if (isAtBottomRef.current) scrollToBottom();
+    } catch {
+      setSync("offline");
     } finally {
       setRefreshing(false);
     }
-  }, [fetchNewMessages]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId, selectedTranscript, applyLatest]);
 
   // Scroll-up to load history
   const loadHistory = useCallback(async () => {
@@ -539,7 +658,12 @@ export function ConversationView({
       // Update firstLineRef to the oldest message's line number in the history batch
       firstLineRef.current = result.first_line;
 
-      setMessages((prev) => [...result.messages, ...prev]);
+      const added = result.messages.length;
+      boundariesRef.current = [
+        { index: 0, line: result.first_line },
+        ...boundariesRef.current.map((b) => ({ ...b, index: b.index + added })),
+      ];
+      putMessages([...result.messages, ...messagesRef.current]);
       setHasMore(result.has_more);
 
       // Preserve scroll position (don't jump to top)
@@ -555,6 +679,7 @@ export function ConversationView({
       historyLoadingRef.current = false;
       setLoadingHistory(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, selectedTranscript, hasMore]);
 
   // Scroll to bottom
@@ -696,6 +821,25 @@ export function ConversationView({
             <MessagesSquare className="w-3 h-3" />
             {total} message{total !== 1 ? "s" : ""}
           </span>
+          {sync && (
+            <span
+              data-testid="conversation-sync"
+              className={`inline-flex items-center gap-1.5 text-[11px] rounded-md px-2 py-1 border ${
+                sync === "offline"
+                  ? "text-amber-300 bg-amber-500/10 border-amber-500/30"
+                  : "text-gray-400 bg-surface-2 border-surface-3"
+              }`}
+            >
+              {sync === "updating" ? (
+                <>
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Updating…
+                </>
+              ) : (
+                "No connection · may be behind"
+              )}
+            </span>
+          )}
           <button
             type="button"
             onClick={refresh}

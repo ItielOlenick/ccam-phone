@@ -915,6 +915,9 @@ export function dashboardToken(): string | null {
  *   message is `body.error.message` if the error body parsed as JSON and carried
  *   one, otherwise the literal `HTTP <status>`.
  */
+/** How long a GET may go without a response before it is given up. */
+const GET_TIMEOUT_MS = 30_000;
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const token = dashboardToken();
   // Build the effective header set. Order matters: defaults first so that the
@@ -924,7 +927,31 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     ...(token ? { "x-dashboard-token": token } : {}),
     ...((options?.headers as Record<string, string>) || {}),
   };
-  const res = await fetch(`${BASE}${path}`, { ...options, headers });
+  // A read with no answer for a while is given up, so a dead connection can't hold the views that
+  // wait for one request to finish before sending the next (they retry on their own).
+  const method = (options?.method || "GET").toUpperCase();
+  const timeout =
+    method === "GET" && !options?.signal && typeof AbortController !== "undefined"
+      ? new AbortController()
+      : null;
+  const timer = timeout ? setTimeout(() => timeout.abort(), GET_TIMEOUT_MS) : null;
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      ...options,
+      headers,
+      ...(timeout ? { signal: timeout.signal } : {}),
+    });
+  } catch (err) {
+    if (timeout?.signal.aborted) {
+      const timedOut = new Error("Request timed out");
+      timedOut.name = "TimeoutError";
+      throw timedOut;
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   if (!res.ok) {
     // Try to recover a structured error message from the JSON body; if the body
     // isn't JSON (or json() throws), fall back to an empty object so the `?.`

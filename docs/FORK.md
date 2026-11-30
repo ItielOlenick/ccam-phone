@@ -22,6 +22,10 @@ Expect rough edges outside that setup.
 - **Model, effort and Code Mode pickers** for new tasks and live chats.
 - **Listen**: read an agent's reply aloud with ElevenLabs (optional, needs your own key).
 - **Drafts and an outbox**, so a message typed on a bad connection is kept and sent once.
+- **Works on a slow or dropped connection**: the Board, session headers and the newest part of each
+  chat are saved in the browser (IndexedDB) and shown at once; a reopened chat fetches only new
+  lines. Pages say "No connection · may be behind" instead of failing, and the installed app opens
+  from its saved shell when the network doesn't answer within 2.5 s.
 
 ## Read this before running it
 

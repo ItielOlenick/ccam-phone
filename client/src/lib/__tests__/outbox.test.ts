@@ -75,6 +75,9 @@ it("is marked not sent when there is no connection, and can be tried again or ta
   send.mockRejectedValue(lost());
   void sendText(sid, "hi");
   await tick(90_000);
+  // Still trying after a minute and a half on a bad connection.
+  expect(allPendingSends()[0]!.state).toBe("sending");
+  await tick(10 * 60_000);
   const p = allPendingSends()[0]!;
   expect(p).toMatchObject({ state: "failed", error: "no connection" });
   expect(readDraft(sid)).toBe("");
@@ -119,7 +122,11 @@ it("sends other ways once, and says when it may have arrived", async () => {
 it("after a reload finishes a recent one and marks the rest", async () => {
   send.mockResolvedValue(ok);
   const recent = addPendingSend(sid, "recent", { state: "sending", canRetry: true });
-  addPendingSend(`${sid}b`, "old", { state: "sending", canRetry: true, at: Date.now() - 600_000 });
+  addPendingSend(`${sid}b`, "old", {
+    state: "sending",
+    canRetry: true,
+    at: Date.now() - 3_600_000,
+  });
   addPendingSend(`${sid}c`, "resume", { state: "sending" });
   resumeOutbox();
   await tick(10);

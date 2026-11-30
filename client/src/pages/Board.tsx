@@ -204,6 +204,8 @@ export function Board() {
   }, [fromDone]);
   const [loading, setLoading] = useState(() => cachedBoardSessions() === null);
   const [now, setNow] = useState(() => Date.now());
+  /** The last load failed: what is shown is the saved list and may be behind. */
+  const [offline, setOffline] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -211,8 +213,10 @@ export function Board() {
       setSessions(list);
       settleEndings(list);
       setNow(Date.now());
+      setOffline(false);
     } catch (err) {
       console.error("Board: failed to load sessions", err);
+      setOffline(true);
     } finally {
       setLoading(false);
     }
@@ -226,6 +230,8 @@ export function Board() {
       if (document.visibilityState === "visible") void load();
     };
     document.addEventListener("visibilitychange", onVisible);
+    const onOnline = () => void load();
+    window.addEventListener("online", onOnline);
     let debounce: ReturnType<typeof setTimeout> | null = null;
     const off = eventBus.subscribe((msg: WSMessage) => {
       if (msg.type === "session_created" || msg.type === "session_updated") {
@@ -236,10 +242,20 @@ export function Board() {
     return () => {
       clearInterval(tick);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onOnline);
       if (debounce) clearTimeout(debounce);
       off();
     };
   }, [load]);
+
+  // Without a connection, try again sooner than the one-minute refresh.
+  useEffect(() => {
+    if (!offline) return;
+    const retry = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, 10_000);
+    return () => clearInterval(retry);
+  }, [offline, load]);
 
   // Reload when a session finished ending, or could not be ended.
   const settled = [...endings.values()].filter((e) => e.state !== "ending").length;
@@ -293,7 +309,17 @@ export function Board() {
   return (
     <div className="mx-auto max-w-2xl space-y-6 animate-fade-in">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold text-gray-100">Board</h2>
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="text-xl font-semibold text-gray-100">Board</h2>
+          {offline && (
+            <span
+              data-testid="board-offline"
+              className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-md px-2 py-0.5"
+            >
+              No connection · may be behind
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-2">
           <NotifyToggle />
           <button
@@ -339,7 +365,13 @@ export function Board() {
         items={groups.needs}
         jobs={jobs}
         alerts={jobs.filter((j) => j.attention)}
-        showEmpty={loading ? "Loading…" : "Nothing waiting on you."}
+        showEmpty={
+          offline && sessions.length === 0
+            ? "No connection. Trying again…"
+            : loading
+              ? "Loading…"
+              : "Nothing waiting on you."
+        }
       />
       <Group title="Working" items={groups.working} jobs={jobs} />
       <ScheduledGroup jobs={jobs} />
