@@ -352,7 +352,7 @@ describe("older versions", () => {
 });
 
 describe("send now", () => {
-  it("shows while it works, marks a queued message, and presses Ctrl+X Ctrl+S", async () => {
+  it("shows with a queued message and presses Ctrl+X Ctrl+S", async () => {
     const working = "❯ do it\n  ⎿  Queued · ctrl+x ctrl+s to send now\n  esc to interrupt";
     vi.mocked(api.terminal.get).mockResolvedValue({ pane: "%1", screen: working });
     vi.mocked(api.terminal.send).mockResolvedValue({ ok: true, screen: "> " } as never);
@@ -371,6 +371,16 @@ describe("send now", () => {
     await show({ awaiting_input_since: null, awaiting_reason: null });
     expect(await screen.findByRole("button", { name: /Send now/ })).toBeInTheDocument();
     expect(screen.getByText("Working…")).toBeInTheDocument();
+  });
+
+  it("is not shown while it works with nothing queued", async () => {
+    vi.mocked(api.terminal.get).mockResolvedValue({
+      pane: "%1",
+      screen: "✶ Working…\n  esc to interrupt",
+    });
+    await show({ awaiting_input_since: null, awaiting_reason: null });
+    expect(await screen.findByText("Working…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
   });
 
   it("is not shown while it waits for you", async () => {

@@ -531,19 +531,18 @@ export function SessionReply({
               )}
             </span>
             <div className="flex shrink-0 items-center gap-1.5">
-              {working && (
+              {/* Only useful with a message waiting in Claude's queue: cuts the turn and sends it. */}
+              {working && queued && (
                 <button
                   type="button"
                   disabled={busy}
-                  title="Ctrl+X Ctrl+S: end the current turn and send your queued message now"
+                  aria-label="Send now"
+                  title="Send now (Ctrl+X Ctrl+S): end the current turn and send your queued message"
                   onClick={() => void pressKeys(["C-x", "C-s"])}
-                  className={`inline-flex h-9 items-center gap-1 rounded-full border px-3 font-medium disabled:opacity-40 ${
-                    queued
-                      ? "border-accent bg-accent/20 text-gray-100"
-                      : "border-border text-gray-300"
-                  }`}
+                  className={`${TOOL_BTN} border-accent bg-accent/20 text-gray-100`}
                 >
-                  <Zap className="h-3.5 w-3.5" /> Send now
+                  <Zap className="h-4 w-4" />
+                  <span className="hidden sm:inline">Send now</span>
                 </button>
               )}
               {modelButton}
@@ -716,8 +715,9 @@ export function SessionReply({
       {!elsewhere && <AttachmentChips att={att} />}
       {!elsewhere && (
         <div className="flex items-end gap-2">
-          <AttachButton att={att} />
-          <div className="flex min-w-0 flex-1">
+          {/* Paperclip inside the box, as in WhatsApp and Telegram. */}
+          <div className="flex min-w-0 flex-1 items-end rounded-3xl border border-border bg-surface-1 pl-1 focus-within:border-accent/60">
+            <AttachButton att={att} inline />
             <textarea
               ref={textRef}
               value={text}
@@ -735,7 +735,7 @@ export function SessionReply({
                     : "Continue this session…"
               }
               // Grows with what is typed (see the effect above), up to 40% of the screen.
-              className="min-h-[2.75rem] flex-1 resize-none overflow-y-auto rounded-2xl border border-border bg-surface-1 px-3.5 py-2.5 text-[15px] leading-snug text-gray-100 placeholder:text-gray-600 focus:border-accent/60 focus:outline-none"
+              className="min-h-[2.75rem] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-2.5 pl-1 pr-3.5 text-[15px] leading-snug text-gray-100 placeholder:text-gray-600 focus:outline-none"
             />
           </div>
           <button

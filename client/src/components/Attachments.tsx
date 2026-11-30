@@ -66,8 +66,17 @@ export function useAttachments() {
   };
 }
 
-/** Paperclip button that opens the file picker. */
-export function AttachButton({ att }: { att: ReturnType<typeof useAttachments> }) {
+/**
+ * Paperclip button that opens the file picker. `inline` draws it without a frame, for use inside
+ * a message box (as in WhatsApp or Telegram).
+ */
+export function AttachButton({
+  att,
+  inline = false,
+}: {
+  att: ReturnType<typeof useAttachments>;
+  inline?: boolean;
+}) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -85,12 +94,16 @@ export function AttachButton({ att }: { att: ReturnType<typeof useAttachments> }
         type="button"
         onClick={() => input.current?.click()}
         aria-label="Attach files"
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-surface-1 text-gray-300"
+        className={
+          inline
+            ? "flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-gray-400 hover:text-gray-200"
+            : "flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-surface-1 text-gray-300"
+        }
       >
         {att.uploading > 0 ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
+          <Loader2 className={inline ? "h-5 w-5 animate-spin" : "h-4 w-4 animate-spin"} />
         ) : (
-          <Paperclip className="h-4 w-4" />
+          <Paperclip className={inline ? "h-5 w-5" : "h-4 w-4"} />
         )}
       </button>
     </>
