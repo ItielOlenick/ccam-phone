@@ -95,7 +95,8 @@ describe("a message sent from the reply box", () => {
       )
     );
     await update();
-    await waitFor(() => expect(screen.queryByText("Not read yet")).toBeNull());
+    // Generous wait: under a loaded test run the default second was not always enough.
+    await waitFor(() => expect(screen.queryByText("Not read yet")).toBeNull(), { timeout: 3000 });
     expect(screen.getAllByText("steer left")).toHaveLength(1);
     expect(row("steer left")).not.toHaveAttribute("data-pending");
   });

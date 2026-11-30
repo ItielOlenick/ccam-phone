@@ -6030,7 +6030,7 @@ exports[`screen snapshots > Session detail 1`] = `
       class="flex items-start gap-4"
     >
       <button
-        class="btn-ghost mt-1"
+        class="btn-ghost mt-1 flex-shrink-0"
       >
         <svg
           class="lucide lucide-arrow-left w-4 h-4"
@@ -6053,13 +6053,13 @@ exports[`screen snapshots > Session detail 1`] = `
         </svg>
       </button>
       <div
-        class="flex-1"
+        class="flex-1 min-w-0"
       >
         <div
-          class="flex items-center gap-3 mb-2"
+          class="flex items-center mb-2 gap-3"
         >
           <h2
-            class="text-xl font-semibold text-gray-100"
+            class="font-semibold text-gray-100 text-xl"
           >
             Test Session
           </h2>
@@ -6254,7 +6254,7 @@ exports[`screen snapshots > Session detail 1`] = `
         </div>
       </div>
       <button
-        class="btn-ghost"
+        class="btn-ghost flex-shrink-0"
       >
         <svg
           class="lucide lucide-refresh-cw w-4 h-4"

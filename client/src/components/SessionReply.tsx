@@ -408,6 +408,21 @@ export function SessionReply({
 
   const recorded = claudeModelOf(session.model);
   const ended = !inTmux && !live && !elsewhere;
+  /** The agent's state, in the reply box's top-right corner (tmux sessions). */
+  const statusTag =
+    inTmux && !ending && !confirming ? (
+      <span className="pointer-events-none absolute right-2 top-1.5 z-10 inline-flex items-center gap-1 text-[11px]">
+        {working ? (
+          <span className="inline-flex items-center gap-1 font-medium text-violet-300">
+            <Loader2 className="h-3 w-3 animate-spin" /> Working…
+          </span>
+        ) : asking ? (
+          <span className="font-medium text-amber-300">Asking you</span>
+        ) : (
+          <span className="text-emerald-400">Waiting for you</span>
+        )}
+      </span>
+    ) : null;
   const canPick = !isCodex && !ending && !confirming && (inTmux || ended);
   const pick = (model: string) => {
     setNote(null);
@@ -506,17 +521,10 @@ export function SessionReply({
             </div>
           </>
         ) : inTmux ? (
-          <>
-            {working ? (
-              <span className="inline-flex items-center gap-1.5 font-medium text-violet-300">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Working…
-              </span>
-            ) : asking ? (
-              <span className="font-medium text-amber-300">Asking you</span>
-            ) : (
-              <span className="text-emerald-400">Waiting for you</span>
-            )}
-            <div className="flex shrink-0 gap-1.5">
+          // The state is shown in the reply box (statusTag), so the buttons get the whole row
+          // and slide sideways when they don't fit a phone screen.
+          <div className="no-scrollbar -mx-1 flex min-w-0 flex-1 overflow-x-auto px-1">
+            <div className="ml-auto flex shrink-0 gap-1.5 whitespace-nowrap">
               {working && (
                 <button
                   type="button"
@@ -557,7 +565,7 @@ export function SessionReply({
                 Screen
               </button>
             </div>
-          </>
+          </div>
         ) : live ? (
           <>
             <span className="text-emerald-400">Running here · replies go straight to it</span>
@@ -701,24 +709,33 @@ export function SessionReply({
       {!elsewhere && (
         <div className="flex items-end gap-2">
           <AttachButton att={att} />
-          <textarea
-            ref={textRef}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onPaste={att.onPaste}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
-            }}
-            rows={2}
-            placeholder={
-              freeText !== null
-                ? "Type your answer…"
-                : inTmux || live
-                  ? "Reply or steer…"
-                  : "Continue this session…"
-            }
-            className="min-h-[2.75rem] flex-1 resize-y rounded-lg border border-border bg-surface-1 px-3 py-2 text-[15px] text-gray-100 placeholder:text-gray-600 focus:outline-none focus:ring-1 focus:ring-accent"
-          />
+          <div className="relative flex min-w-0 flex-1">
+            {statusTag}
+            <textarea
+              ref={textRef}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onPaste={att.onPaste}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
+              }}
+              rows={2}
+              placeholder={
+                freeText !== null
+                  ? "Type your answer…"
+                  : inTmux || live
+                    ? "Reply or steer…"
+                    : "Continue this session…"
+              }
+              className={`min-h-[2.75rem] flex-1 resize-y rounded-lg border bg-surface-1 px-3 py-2 text-[15px] text-gray-100 placeholder:text-gray-600 focus:outline-none focus:ring-1 focus:ring-accent ${
+                inTmux && working
+                  ? "border-violet-500/50"
+                  : inTmux && asking
+                    ? "border-amber-500/50"
+                    : "border-border"
+              } ${statusTag ? "pr-24" : ""}`}
+            />
+          </div>
           <button
             type="button"
             onClick={send}

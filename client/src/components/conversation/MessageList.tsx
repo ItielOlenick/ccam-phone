@@ -445,6 +445,23 @@ function JobNotice({ text }: { text: string }) {
  * @param key - React key.
  * @returns The collapsible row, or null when the text is not such a notice.
  */
+/**
+ * What the user typed, as it should read: Claude Code wraps a long paste in
+ * `<pasted_content id="…">` tags, which are dropped, and attached file paths are shown as code so
+ * underscores in a file name don't turn into italics.
+ */
+export function tidyUserText(text: string): string {
+  const lines = text.replace(/<\/?pasted_content\b[^>]*>/g, "").split("\n");
+  const at = lines.findIndex((line) => /^Attached \(open with Read\):\s*$/.test(line.trim()));
+  if (at >= 0) {
+    for (let i = at + 1; i < lines.length; i++) {
+      const line = lines[i]!.trim();
+      if (/^\/\S+$/.test(line)) lines[i] = `- \`${line}\``;
+    }
+  }
+  return lines.join("\n").trim();
+}
+
 function renderNotice(text: string, key: number): React.ReactNode {
   if (isCompactionSummary(text))
     return (
@@ -879,7 +896,13 @@ export function MessageList({ messages, loading }: MessageListProps) {
 
                   return (
                     <div key={bIdx} className="min-w-0">
-                      <MarkdownContent text={stripAnsi(block.text)} />
+                      <MarkdownContent
+                        text={
+                          msg.sender === "user"
+                            ? tidyUserText(stripAnsi(block.text))
+                            : stripAnsi(block.text)
+                        }
+                      />
                     </div>
                   );
                 }

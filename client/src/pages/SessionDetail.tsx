@@ -964,15 +964,20 @@ export function SessionDetail() {
     activeTab === "conversation" && subagentView?.sessionId === session.id ? subagentView : null;
 
   return (
-    <div className="animate-fade-in space-y-8">
+    <div className={`animate-fade-in ${LEAN ? "space-y-4 sm:space-y-8" : "space-y-8"}`}>
       {/* Header */}
-      <div className="flex items-start gap-4">
-        <button onClick={goBack} className="btn-ghost mt-1">
+      <div className={`flex items-start ${LEAN ? "gap-2 sm:gap-4" : "gap-4"}`}>
+        <button onClick={goBack} className="btn-ghost mt-1 flex-shrink-0">
           <ArrowLeft className="w-4 h-4" />
         </button>
-        <div className="flex-1">
-          <div className="flex items-center gap-3 mb-2">
-            <h2 className="text-xl font-semibold text-gray-100">
+        {/* min-w-0 lets a long title wrap instead of pushing the refresh button off screen. */}
+        <div className="flex-1 min-w-0">
+          <div
+            className={`flex items-center mb-2 ${LEAN ? "flex-wrap gap-x-3 gap-y-1.5" : "gap-3"}`}
+          >
+            <h2
+              className={`font-semibold text-gray-100 ${LEAN ? "text-lg sm:text-xl break-words min-w-0" : "text-xl"}`}
+            >
               {session.name || `${t("defaultName")}${session.id.slice(0, 8)}`}
             </h2>
             <SessionStatusBadge
@@ -1025,7 +1030,7 @@ export function SessionDetail() {
             </div>
           )}
         </div>
-        <button onClick={load} className="btn-ghost">
+        <button onClick={load} className="btn-ghost flex-shrink-0">
           <RefreshCw className="w-4 h-4" />
         </button>
       </div>
@@ -1044,7 +1049,8 @@ export function SessionDetail() {
           const urgent = cfg?.urgent ?? false;
           return (
             <div
-              className={`flex items-center gap-3 rounded-lg border px-4 py-2.5 ${
+              // Lean phone layout: the reply bar already says it waits for you.
+              className={`${LEAN ? "hidden sm:flex" : "flex"} items-center gap-3 rounded-lg border px-4 py-2.5 ${
                 urgent
                   ? "border-amber-500/40 bg-amber-500/[0.08]"
                   : "border-yellow-500/25 bg-yellow-500/[0.05]"

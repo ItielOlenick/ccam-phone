@@ -39,7 +39,9 @@ export interface SavedSessionHeader {
   workflows: WorkflowRun[];
 }
 
-const chatKey = (viewing: string) => `chat:${viewing}`;
+// v2: copies saved before 11/30 e8972d32 can hold a wrong message total (the count of one
+// catch-up batch), so they are not used.
+const chatKey = (viewing: string) => `chat2:${viewing}`;
 const headerKey = (sessionId: string) => `session:${sessionId}`;
 
 export function readSavedChat(viewing: string): SavedChat | undefined {
