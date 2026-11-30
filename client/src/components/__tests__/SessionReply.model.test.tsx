@@ -32,6 +32,7 @@ vi.mock("../../lib/api", () => ({
       effort: vi.fn(),
       setEffort: vi.fn(),
       spawn: vi.fn(),
+      send: vi.fn(),
     },
   },
 }));
@@ -347,5 +348,21 @@ describe("older versions", () => {
     await click("Model");
     expect(button("Sonnet")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Older versions/ })).toBeNull();
+  });
+});
+
+describe("send now", () => {
+  it("shows while it works, marks a queued message, and presses Ctrl+X Ctrl+S", async () => {
+    const working = "❯ do it\n  ⎿  Queued · ctrl+x ctrl+s to send now\n  esc to interrupt";
+    vi.mocked(api.terminal.get).mockResolvedValue({ pane: "%1", screen: working });
+    vi.mocked(api.terminal.send).mockResolvedValue({ ok: true, screen: "> " } as never);
+    await show({ awaiting_input_since: null, awaiting_reason: null });
+    await click("Send now");
+    expect(api.terminal.send).toHaveBeenCalledWith("a", { keys: ["C-x", "C-s"] });
+  });
+
+  it("is not shown while it waits for you", async () => {
+    await show();
+    expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
   });
 });

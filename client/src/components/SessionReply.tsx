@@ -25,7 +25,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronUp, Cpu, Loader2, Send, Square, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Cpu, Loader2, Send, Square, X, Zap } from "lucide-react";
 import { useNavigate } from "react-router";
 import { api } from "../lib/api";
 import { startingPath } from "./StartingTasks";
@@ -119,6 +119,10 @@ export function SessionReply({
     (screen !== null
       ? /esc to interrupt/i.test(screen.slice(-600))
       : session.status === "active" && !session.awaiting_input_since);
+  // A message sent while it works waits in Claude's queue ("Queued · ctrl+x ctrl+s to send now").
+  const queued = /ctrl\+x ctrl\+s to send now|edit queued messages/i.test(
+    (screen || "").slice(-2500)
+  );
   const rawAsking = screen !== null && asking && !menu;
   const [showScreen, setShowScreen] = useState(rawAsking);
   useEffect(() => {
@@ -485,6 +489,21 @@ export function SessionReply({
               <span className="text-emerald-400">Waiting for you</span>
             )}
             <div className="flex shrink-0 gap-1.5">
+              {working && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  title="Ctrl+X Ctrl+S: end the current turn and send your queued message now"
+                  onClick={() => void pressKeys(["C-x", "C-s"])}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 disabled:opacity-40 ${
+                    queued
+                      ? "border-accent bg-accent/15 text-gray-100"
+                      : "border-border text-gray-300"
+                  }`}
+                >
+                  <Zap className="h-3 w-3" /> Send now
+                </button>
+              )}
               {modelButton}
               <button
                 type="button"

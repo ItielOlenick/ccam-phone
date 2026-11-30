@@ -21,6 +21,9 @@ const { execFile } = require("node:child_process");
 const TMUX = process.env.CCAM_TMUX_BIN || "tmux";
 /** Keys the dashboard may send by name, besides literal text. */
 const ALLOWED_KEYS = new Set([
+  // Claude Code's chat:sendNow (Ctrl+X then Ctrl+S): ends the turn and sends what is queued.
+  "C-x",
+  "C-s",
   "Enter",
   "Escape",
   "Tab",
@@ -44,7 +47,9 @@ const ALLOWED_KEYS = new Set([
   "n",
 ]);
 const SESSION_ID_RE = /^[A-Za-z0-9-]{8,}$/;
-const MODEL_RE = /^[a-z]{2,20}$/;
+/** A model alias ("opus") or full id ("claude-opus-4-8"); an effort level ("xhigh"). */
+const MODEL_RE = /^[a-z][a-z0-9-]{1,40}$/;
+const EFFORT_RE = /^[a-z]{2,20}$/;
 const MAX_TEXT = 20000;
 
 /** sessionId -> pane for agents started by spawnAgent in this process. */
@@ -477,7 +482,7 @@ async function startAgent({
 }) {
   if (model && (provider !== "claude" || !MODEL_RE.test(model)))
     throw Object.assign(new Error("bad model"), { code: "EBADMODEL" });
-  if (effort && (provider !== "claude" || !MODEL_RE.test(effort)))
+  if (effort && (provider !== "claude" || !EFFORT_RE.test(effort)))
     throw Object.assign(new Error("bad effort level"), { code: "EBADEFFORT" });
   if (prompt.length > MAX_TEXT)
     throw Object.assign(new Error("text too long"), { code: "ETOOLONG" });

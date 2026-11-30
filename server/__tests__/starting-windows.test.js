@@ -167,6 +167,11 @@ test("a task starts, and a session resumes, on the model picked for it", { skip 
     async () => /--resume 2222\S+ --model opus --effort low both/.test(await flat(four.pane)),
     "resume with both"
   );
+  const older = await bridge.spawnAgent({ cwd: dir, prompt: "old", model: "claude-opus-4-8" });
+  await until(
+    async () => /--session-id \S+ --model claude-opus-4-8 old/.test(await flat(older.pane)),
+    "an older version by its full id"
+  );
   const none = await bridge.spawnAgent({ cwd: dir, prompt: "plain" });
   await until(async () => /--session-id \S+ plain/.test(await flat(none.pane)), "no model");
 
