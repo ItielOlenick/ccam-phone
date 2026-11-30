@@ -404,6 +404,8 @@ export function ConversationView({
               { index: messagesRef.current.length, line: delta.first_line },
             ];
             putMessages([...messagesRef.current, ...delta.messages]);
+            // `total` of a reply after a cursor counts only the lines after it.
+            setTotal((current) => current + delta.messages.length);
             lastLineRef.current = delta.last_line;
             latestMessageIdRef.current =
               delta.messages[delta.messages.length - 1]?.id || latestMessageIdRef.current;
@@ -517,7 +519,9 @@ export function ConversationView({
         ];
         putMessages([...messagesRef.current, ...result.messages]);
       }
-      setTotal(result.total);
+      // After a cursor the server counts only the new lines, so add them to the known total.
+      if (wasBootstrap || result.refresh) setTotal(result.total);
+      else setTotal((current) => current + result.messages.length);
 
       // Auto-scroll if user is at bottom; otherwise show "new messages" indicator
       if (!hasNewMessage) {

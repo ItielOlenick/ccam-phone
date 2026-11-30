@@ -120,17 +120,18 @@ export function SessionReply({
   /** Index of the menu's free-text item ("Type something.") the reply box answers, if chosen. */
   const [freeText, setFreeText] = useState<number | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
-  // Working: in tmux, read it off the live screen (Claude's "esc to interrupt" footer, Codex's
-  // "Esc to interrupt"), which refreshes every few seconds; otherwise use the session state.
-  const working =
-    !asking &&
-    (screen !== null
-      ? /esc to interrupt/i.test(screen.slice(-600))
-      : session.status === "active" && !session.awaiting_input_since);
   // A message sent while it works waits in Claude's queue ("Queued · ctrl+x ctrl+s to send now").
   const queued = /ctrl\+x ctrl\+s to send now|edit queued messages/i.test(
     (screen || "").slice(-2500)
   );
+  // Working: in tmux, read it off the live screen (Claude's "esc to interrupt" footer, Codex's
+  // "Esc to interrupt"), which refreshes every few seconds; otherwise use the session state. A
+  // narrow pane cuts the footer short ("esc to in…"), and a queued message means a turn is on.
+  const working =
+    !asking &&
+    (screen !== null
+      ? /esc to in(?:terrupt|t?…)/i.test(screen.slice(-600)) || queued
+      : session.status === "active" && !session.awaiting_input_since);
   const rawAsking = screen !== null && asking && !menu;
   const [showScreen, setShowScreen] = useState(false);
   /** The screen was opened by the page, not by a tap: it closes again when a card takes over. */

@@ -361,6 +361,18 @@ describe("send now", () => {
     expect(api.terminal.send).toHaveBeenCalledWith("a", { keys: ["C-x", "C-s"] });
   });
 
+  it("shows on a narrow pane whose footer is cut short", async () => {
+    // Real 52-column pane: the footer reads "esc to in…" and the message is queued.
+    const narrow =
+      "❯ cap it at 10 more\n  ⎿  Queued · ctrl+x ctrl+s to send now\n" +
+      "✶ Swooping… (2m 20s · ↓ 1.9k tokens)\n" +
+      "  ⏵⏵ bypass permissions on · 3 shells · esc to in…";
+    vi.mocked(api.terminal.get).mockResolvedValue({ pane: "%1", screen: narrow });
+    await show({ awaiting_input_since: null, awaiting_reason: null });
+    expect(await screen.findByRole("button", { name: /Send now/ })).toBeInTheDocument();
+    expect(screen.getByText("Working…")).toBeInTheDocument();
+  });
+
   it("is not shown while it waits for you", async () => {
     await show();
     expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
