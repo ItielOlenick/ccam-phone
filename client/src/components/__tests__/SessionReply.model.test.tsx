@@ -86,6 +86,9 @@ describe("model of a live chat", () => {
     await click("Model");
     expect(button("Opus")).toHaveAttribute("aria-pressed", "true");
     await click("Sonnet");
+    expect(api.terminal.model).not.toHaveBeenCalled();
+    expect(screen.getByText(/Switch to Sonnet 5.5\?/)).toBeInTheDocument();
+    await click("Yes, switch");
     expect(api.terminal.model).toHaveBeenCalledWith("a", "sonnet");
     expect(screen.getByText("Set model to Sonnet 5.5")).toBeInTheDocument();
     expect(button("Sonnet")).toHaveAttribute("aria-pressed", "true");
@@ -96,7 +99,18 @@ describe("model of a live chat", () => {
     await show();
     await click("Model");
     await click("Haiku");
+    await click("Yes, switch");
     expect(screen.getByText("there is a draft in its input")).toBeInTheDocument();
+    expect(button("Opus")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("Cancel keeps the current model and sends nothing", async () => {
+    await show();
+    await click("Model");
+    await click("Sonnet");
+    await click("Cancel");
+    expect(api.terminal.model).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Switch to/)).toBeNull();
     expect(button("Opus")).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -118,6 +132,7 @@ describe("model of a live chat", () => {
     await click("Main model");
     expect(screen.getByText(/This is the main agent's model/)).toBeInTheDocument();
     await click("Haiku");
+    await click("Yes, switch");
     expect(api.terminal.model).toHaveBeenCalledWith("a", "haiku");
   });
 
@@ -339,6 +354,7 @@ describe("older versions", () => {
     await click("Model");
     expect(button("Sonnet 5")).toHaveAttribute("aria-pressed", "true");
     await click("Sonnet 4.6");
+    await click("Yes, switch");
     expect(api.terminal.model).toHaveBeenCalledWith("a", "claude-sonnet-4-6");
   });
 

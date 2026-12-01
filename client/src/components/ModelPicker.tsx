@@ -1,7 +1,7 @@
 /**
  * @file ModelPicker.tsx
- * @description Picks a Claude model: one card per family for its newest version (name, version,
- * what it is for), an optional "no choice" pill, and the older versions folded underneath, one row
+ * @description Picks a Claude model: one card per family for its newest version (name and version,
+ * with what it is for in the tooltip), an optional "no choice" pill, and the older versions folded underneath, one row
  * of version chips per family. `latestOnly` hides the older versions (a Code Mode chat).
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
@@ -75,7 +75,6 @@ export function ModelPicker({
                 <span className="text-xs text-gray-400">{x.version}</span>
                 {on && <Check className="ml-auto h-3.5 w-3.5 self-center text-accent" />}
               </div>
-              <div className="truncate text-[11px] text-gray-500">{x.hint}</div>
             </button>
           );
         })}

@@ -34,7 +34,7 @@ import { eventBus } from "../lib/eventBus";
 import { PickChips } from "./PickChips";
 import { ModelPicker } from "./ModelPicker";
 import { SpeechBar } from "./Speech";
-import { claudeModelOf } from "../lib/claudeModels";
+import { claudeModelOf, modelLabel } from "../lib/claudeModels";
 import { AttachButton, AttachmentChips, useAttachments, type AttachTextBox } from "./Attachments";
 import { loadBoardSessions } from "../lib/boardSessions";
 import { clearEnding, endSession, useEndings } from "../lib/sessionEnding";
@@ -165,6 +165,8 @@ export function SessionReply({
   const [picking, setPicking] = useState(false);
   /** The model switched to here; the recorded one follows with the next reply. */
   const [switched, setSwitched] = useState<string | null>(null);
+  /** A model picked on a live chat, waiting for "Yes, switch" (like the Done confirm). */
+  const [pendingModel, setPendingModel] = useState<string | null>(null);
   /** Model to continue an ended session on; empty keeps the conversation's own. */
   const [resumeModel, setResumeModel] = useState("");
   /** The thinking effort the live session last used or was set to; empty when not known. */
@@ -452,6 +454,11 @@ export function SessionReply({
       setResumeModel(model);
       return;
     }
+    setPendingModel(model === (switched ?? recorded) ? null : model);
+  };
+  /** Switch the live chat to the model waiting for confirmation. */
+  const switchModel = (model: string) => {
+    setPendingModel(null);
     void run(async () => {
       const res = await api.terminal.model(session.id, model);
       setSwitched(model);
@@ -676,6 +683,31 @@ export function SessionReply({
             disabled={busy || (inTmux && (working || asking))}
             latestOnly={codeMode === true}
           />
+          {inTmux && pendingModel && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-accent/40 bg-accent/10 px-2.5 py-2 text-xs">
+              <span className="text-gray-200">
+                Switch to {modelLabel(pendingModel)}? The next reply reads the whole chat again, so
+                it is slower and uses more tokens.
+              </span>
+              <div className="flex shrink-0 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingModel(null)}
+                  className="rounded-md border border-border px-2.5 py-1.5 text-gray-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || working || asking}
+                  onClick={() => switchModel(pendingModel)}
+                  className="rounded-md bg-accent px-2.5 py-1.5 font-medium text-white disabled:opacity-40"
+                >
+                  Yes, switch
+                </button>
+              </div>
+            </div>
+          )}
           <PickChips
             kind="Effort"
             value={inTmux ? effort : resumeEffort}
@@ -708,7 +740,7 @@ export function SessionReply({
                 ? "You can switch when it is waiting for you."
                 : busy
                   ? "Switching…"
-                  : "This chat only. After a model switch the next reply reads the whole chat again, so it is slower and uses more tokens."
+                  : "This chat only."
               : "Used when you send the next message. This chat only. Effort is not kept from before."}
           </div>
         </div>
