@@ -208,6 +208,7 @@ import { eventBus } from "../../lib/eventBus";
 import { isRemoteDataRefreshMessage } from "../../lib/remoteDataEvents";
 import { MessageList } from "./MessageList";
 import { settlePendingSends, usePendingSends } from "../../lib/drafts";
+import { markUserScroll, trackChatScroll } from "../../lib/chatChrome";
 import {
   readSavedChat,
   saveChat,
@@ -717,6 +718,8 @@ export function ConversationView({
   const handleScroll = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
+    // Chat layout: scrolling down slides the header away, scrolling up brings it back.
+    if (fill) trackChatScroll(container);
 
     // Detect if at bottom
     const atBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 100;
@@ -731,7 +734,7 @@ export function ConversationView({
     if (container.scrollTop <= 50 && hasMore) {
       loadHistory();
     }
-  }, [hasMore, loadHistory]);
+  }, [fill, hasMore, loadHistory]);
 
   // Browsers occasionally do not emit another scroll event after a touchpad
   // fling lands exactly at scrollTop=0. Observing a tiny marker at the top
@@ -899,6 +902,11 @@ export function ConversationView({
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
+        onTouchStart={fill ? () => markUserScroll(60_000) : undefined}
+        onTouchEnd={fill ? () => markUserScroll(400, true) : undefined}
+        onWheel={fill ? () => markUserScroll(400) : undefined}
+        onPointerDown={fill ? () => markUserScroll(60_000) : undefined}
+        onPointerUp={fill ? () => markUserScroll(400, true) : undefined}
         data-testid="transcript-scroll-container"
         className={`flex-1 overflow-y-auto ${fill ? "min-h-0 overscroll-contain" : ""}`}
         style={fill ? undefined : { maxHeight: "calc(100vh - 320px)", minHeight: 200 }}

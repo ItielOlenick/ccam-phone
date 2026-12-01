@@ -141,6 +141,57 @@
   backdrop-filter: blur(10px);
   border-bottom: 1px solid rgb(255 255 255 / 0.08);
 }
+/* Chat page: the top bar, session header and tabs slide away while the conversation is scrolled
+   down (lib/chatChrome.ts). The page grows by the top bar's height at the same speed, so the
+   reply bar stays put. Transitions only run around a toggle (data-chat-chrome-anim). */
+html[data-chat-chrome-anim] .mobile-topbar {
+  transition:
+    margin-top 0.3s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.22s ease;
+}
+html[data-chat-chrome="hidden"] .mobile-topbar {
+  position: relative;
+  margin-top: calc(-1 * var(--chat-topbar-h, 0px));
+  opacity: 0;
+  pointer-events: none;
+}
+.chat-fill {
+  height: calc(var(--chat-fill-h) - var(--chat-topbar-h, 0px));
+}
+html[data-chat-chrome="hidden"] .chat-fill {
+  height: var(--chat-fill-h);
+}
+html[data-chat-chrome-anim] .chat-fill {
+  transition: height 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.chat-chrome {
+  display: grid;
+  grid-template-rows: 1fr;
+  flex-shrink: 0;
+}
+.chat-chrome > * {
+  min-height: 0;
+  overflow: hidden;
+}
+html[data-chat-chrome-anim] .chat-chrome {
+  transition:
+    grid-template-rows 0.3s cubic-bezier(0.2, 0.8, 0.2, 1),
+    margin-bottom 0.3s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.22s ease;
+}
+html[data-chat-chrome="hidden"] .chat-chrome {
+  grid-template-rows: 0fr;
+  margin-bottom: -0.5rem;
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-chat-chrome-anim] .mobile-topbar,
+  html[data-chat-chrome-anim] .chat-fill,
+  html[data-chat-chrome-anim] .chat-chrome {
+    transition: none;
+  }
+}
 .mobile-nav-backdrop {
   position: fixed;
   inset: 0;
