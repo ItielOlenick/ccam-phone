@@ -220,6 +220,7 @@ import { Tabby } from "./Tabby/Tabby";
 import { ActionToast } from "./ActionToast";
 import { PaletteActionProvider, usePaletteAction } from "./PaletteActionProvider";
 import { LEAN } from "../lib/lean";
+import { OPEN_NAV_EVENT } from "../lib/chatChrome";
 
 /** Props for {@link Layout}. */
 interface LayoutProps {
@@ -287,6 +288,12 @@ export function Layout({ wsConnected }: LayoutProps) {
   const { pathname } = useLocation();
   // Close the phone drawer after navigating.
   useEffect(() => setNavOpen(false), [pathname]);
+  // The chat page hides the top bar and opens the drawer from its own header.
+  useEffect(() => {
+    const open = () => setNavOpen(true);
+    window.addEventListener(OPEN_NAV_EVENT, open);
+    return () => window.removeEventListener(OPEN_NAV_EVENT, open);
+  }, []);
 
   return (
     <PaletteActionProvider>

@@ -12,10 +12,14 @@
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
+/** Window event that opens the phone menu drawer (the chat page has no top bar). */
+export const OPEN_NAV_EVENT = "ccam:open-nav";
+
 const ANIM_MS = 320;
 /** Pixels of scrolling in one direction before the chrome hides or shows. */
 const HIDE_AFTER = 24;
-const SHOW_AFTER = 12;
+// Scrolling up shows it at once (user, 12/01: "pulling up should expose it right away").
+const SHOW_AFTER = 2;
 /** Near the top of the conversation the chrome is always shown. */
 const TOP_ZONE = 40;
 
@@ -57,18 +61,48 @@ export function markUserScroll(ms = 400, end = false): void {
   userUntil = end ? until : Math.max(userUntil, until);
 }
 
+/**
+ * The reply box got focus: hide the chrome to make room for the keyboard. It stays hidden after
+ * the box loses focus; only scrolling up brings it back.
+ */
+export function hideChatChromeForTyping(): void {
+  if (typeof document === "undefined") return;
+  if (document.documentElement.dataset.chatPage === undefined) return;
+  setChatChromeHidden(true);
+}
+
+let pullStartY: number | null = null;
+
+/** Touch start on the list (for pulling down at the top, where no scroll event fires). */
+export function chatTouchStart(y: number): void {
+  pullStartY = y;
+}
+
+/** Finger moved: pulling down while the list is at its top counts as scrolling up. */
+export function chatTouchMove(y: number, el: HTMLElement): void {
+  if (pullStartY === null || el.scrollTop > 0) return;
+  if (y - pullStartY > 6) setChatChromeHidden(false);
+}
+
+/** Wheel up while the list is at its top (or can't scroll at all) shows the chrome. */
+export function chatWheel(deltaY: number, el: HTMLElement): void {
+  if (deltaY < 0 && el.scrollTop <= 0) setChatChromeHidden(false);
+}
+
 /** Call from the conversation list's scroll handler. */
 export function trackChatScroll(el: HTMLElement): void {
   const top = el.scrollTop;
   const prev = lastTop;
   lastTop = top;
-  if (top < TOP_ZONE) {
-    travel = 0;
-    setChatChromeHidden(false);
-    return;
-  }
+  // Only the user's own scrolling changes the chrome: the list also scrolls when the keyboard
+  // opens or messages arrive, and that must not bring a hidden header back.
   if (prev === null || Date.now() > userUntil) {
     travel = 0;
+    return;
+  }
+  if (top < TOP_ZONE && top < prev) {
+    travel = 0;
+    setChatChromeHidden(false);
     return;
   }
   // Momentum keeps firing scroll events after the finger lifts; keep counting them as the user's.
@@ -77,6 +111,11 @@ export function trackChatScroll(el: HTMLElement): void {
   if (top + el.clientHeight > el.scrollHeight - 2 && top < prev) return;
   const delta = top - prev;
   if (delta === 0) return;
+  if (delta < 0 && hidden) {
+    travel = 0;
+    setChatChromeHidden(false);
+    return;
+  }
   if (Math.sign(delta) !== Math.sign(travel)) travel = 0;
   travel += delta;
   if (travel > HIDE_AFTER) setChatChromeHidden(true);

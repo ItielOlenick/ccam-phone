@@ -279,6 +279,7 @@ import {
   List,
   AlertCircle,
   Info,
+  Menu,
   Play,
   ExternalLink,
   Workflow,
@@ -344,7 +345,7 @@ import type {
   WorkflowRun,
 } from "../lib/types";
 import { WorkflowRunsPanel } from "../components/workflows/WorkflowRunsPanel";
-import { resetChatChrome } from "../lib/chatChrome";
+import { OPEN_NAV_EVENT, resetChatChrome } from "../lib/chatChrome";
 
 /** Tab keys in render order — also the order `1`…`3` and `[`/`]` address them. */
 const DETAIL_TABS = ["agents", "conversation", "timeline"] as const;
@@ -375,28 +376,37 @@ const EVENTS_REFRESH_DEBOUNCE_MS = 500;
 const TAB_SIZE = LEAN ? "px-3 py-2 text-[13px]" : "px-4 py-2.5 text-sm";
 
 /**
- * Lean session header: one line (back, title, status, details toggle). Id, model, start time,
- * cost, folder and refresh sit in a panel that opens from the details button.
+ * Lean session header: one line (back, title, status, expand). Model, id, start time, cost,
+ * folder, refresh and (on the chat page) the menu and tabs sit in a panel the expand button opens.
  */
 function LeanSessionHeader({
   session,
   cost,
   viewedSubagent,
+  open,
+  onToggle,
   onBack,
   onRefresh,
+  onMenu,
+  tabs,
 }: {
   session: Session;
   cost: CostResult | null;
   viewedSubagent: SubagentView | null;
+  open: boolean;
+  onToggle: () => void;
   onBack: () => void;
   onRefresh: () => void;
+  /** Opens the phone menu; set on the chat page, where the top bar is hidden. */
+  onMenu?: () => void;
+  /** Tabs shown inside the open panel (chat page). */
+  tabs?: React.ReactNode;
 }) {
   const { t } = useTranslation("sessions");
-  const [open, setOpen] = useState(false);
   const name = session.name || `${t("defaultName")}${session.id.slice(0, 8)}`;
   return (
     <div className="flex-shrink-0 space-y-2">
-      <div className="flex items-center gap-1.5">
+      <div className="flex h-10 items-center gap-1">
         <button
           type="button"
           onClick={onBack}
@@ -407,41 +417,36 @@ function LeanSessionHeader({
         </button>
         <button
           type="button"
-          onClick={() => setOpen((o) => !o)}
-          className="min-w-0 flex-1 text-left"
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
           aria-expanded={open}
         >
           <h2
-            className="truncate text-[15px] font-semibold leading-tight text-gray-100"
+            className="min-w-0 truncate text-[15px] font-semibold leading-tight text-gray-100"
             title={name}
           >
             {name}
           </h2>
-          <div className="mt-0.5 flex min-w-0 items-center gap-2 text-[11px] text-gray-500">
+          <span className="flex-shrink-0">
             <SessionStatusBadge
               status={effectiveSessionStatus(session)}
               reason={sessionAwaitingReason(session)}
               provider={session.provider}
             />
-            {viewedSubagent ? (
-              <span className="truncate text-gray-300">
-                Subagent: {formatModelName(viewedSubagent.model) ?? "…"}
-              </span>
-            ) : (
-              session.model && <span className="truncate">{formatModelName(session.model)}</span>
-            )}
-          </div>
+          </span>
         </button>
         <button
           type="button"
-          onClick={() => setOpen((o) => !o)}
+          onClick={onToggle}
           aria-label="Session details"
           aria-expanded={open}
           className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full hover:bg-surface-2 ${
             open ? "bg-surface-2 text-gray-100" : "text-gray-400"
           }`}
         >
-          <Info className="h-4 w-4" />
+          <ChevronDown
+            className={`h-4 w-4 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+          />
         </button>
       </div>
       {open && (
@@ -481,13 +486,31 @@ function LeanSessionHeader({
               <CopyButton text={session.cwd} />
             </div>
           )}
-          <button
-            type="button"
-            onClick={onRefresh}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-gray-300"
-          >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
-          </button>
+          {viewedSubagent && (
+            <div className="inline-flex items-center gap-1.5 text-gray-200">
+              <Cpu className="h-3 w-3 text-gray-500" />
+              This subagent: {formatModelName(viewedSubagent.model) ?? "…"}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-gray-300"
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> Refresh
+            </button>
+            {onMenu && (
+              <button
+                type="button"
+                onClick={onMenu}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-gray-300 lg:hidden"
+              >
+                <Menu className="h-3.5 w-3.5" /> Menu
+              </button>
+            )}
+          </div>
+          {tabs}
         </div>
       )}
     </div>
@@ -538,24 +561,30 @@ export function SessionDetail() {
   // follows the window, which shrinks when the phone keyboard opens (interactive-widget in
   // index.html).
   const fillLayout = LEAN && activeTab === "conversation";
+  /** Lean header's details panel (on the chat page it also holds the tabs). */
+  const [headerOpen, setHeaderOpen] = useState(false);
+  useEffect(() => setHeaderOpen(false), [activeTab, id]);
   const fillRef = useRef<HTMLDivElement>(null);
   const [fillHeight, setFillHeight] = useState<number | null>(null);
+  // Mark the chat page before measuring, so the top bar is already gone (index.css).
+  useLayoutEffect(() => {
+    if (!fillLayout) return;
+    const root = document.documentElement;
+    root.dataset.chatPage = "";
+    return () => {
+      delete root.dataset.chatPage;
+    };
+  }, [fillLayout]);
   useLayoutEffect(() => {
     if (!fillLayout) return;
     const measure = () => {
       const el = fillRef.current;
       if (!el) return;
-      // Height of everything below the phone top bar; CSS (.chat-fill) takes the bar off while
-      // it shows, so hiding it (lib/chatChrome.ts) grows the page by exactly its height.
-      const bar = document.querySelector<HTMLElement>(".mobile-topbar");
-      const barBottom = bar ? bar.getBoundingClientRect().bottom : 0;
-      const top = el.getBoundingClientRect().top - barBottom;
+      // The phone top bar is hidden on the chat page (html[data-chat-page]), so the page runs from
+      // its own top to the bottom of the window.
+      const top = el.getBoundingClientRect().top;
       const parent = el.parentElement;
       const bottom = parent ? parseFloat(getComputedStyle(parent).paddingBottom) || 0 : 0;
-      document.documentElement.style.setProperty(
-        "--chat-topbar-h",
-        `${bar ? bar.offsetHeight : 0}px`
-      );
       setFillHeight(Math.max(240, Math.round(window.innerHeight - top - bottom)));
     };
     measure();
@@ -566,6 +595,27 @@ export function SessionDetail() {
       window.visualViewport?.removeEventListener("resize", measure);
     };
   }, [fillLayout, loading]);
+  // The header floats over the conversation; the list keeps the closed header's height as top
+  // padding (--chat-head-h). The open details panel lies over the messages and doesn't count.
+  const chromeRef = useRef<HTMLDivElement>(null);
+  const headerOpenRef = useRef(headerOpen);
+  headerOpenRef.current = headerOpen;
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const el = chromeRef.current;
+    if (!fillLayout || !el) return;
+    const measure = () => {
+      if (headerOpenRef.current) return;
+      root.style.setProperty("--chat-head-h", `${el.offsetHeight}px`);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--chat-head-h");
+    };
+  }, [fillLayout, loading, session?.id]);
   // The header slides away while the chat is scrolled down; show it again on leaving the chat.
   useEffect(() => {
     resetChatChrome();
@@ -1126,6 +1176,58 @@ export function SessionDetail() {
     );
   }
 
+  // Agents / Conversation / Timeline. On the chat page they sit in the header's panel.
+  const tabNav = (
+    <div
+      className={`flex items-center gap-1 border-b border-border ${LEAN ? "flex-shrink-0 overflow-x-auto no-scrollbar" : ""}`}
+    >
+      <button
+        onClick={() => {
+          setActiveTab("agents");
+          setTranscriptNotFound(false);
+        }}
+        className={`flex items-center gap-2 font-medium border-b-2 transition-colors whitespace-nowrap ${TAB_SIZE} ${
+          activeTab === "agents"
+            ? "border-violet-500 text-violet-400"
+            : "border-transparent text-gray-500 hover:text-gray-300"
+        }`}
+      >
+        <Bot className="w-4 h-4" />
+        {t("detail.agents")} ({agents.length})
+      </button>
+      <button
+        onClick={() => {
+          setActiveTab("conversation");
+          setTranscriptNotFound(false);
+        }}
+        className={`flex items-center gap-2 font-medium border-b-2 transition-colors whitespace-nowrap ${TAB_SIZE} ${
+          activeTab === "conversation"
+            ? "border-violet-500 text-violet-400"
+            : "border-transparent text-gray-500 hover:text-gray-300"
+        }`}
+      >
+        <MessageSquare className="w-4 h-4" />
+        {t("detail.conversation")}
+      </button>
+      <button
+        onClick={() => {
+          setActiveTab("timeline");
+          setTranscriptNotFound(false);
+        }}
+        className={`flex items-center gap-2 font-medium border-b-2 transition-colors whitespace-nowrap ${TAB_SIZE} ${
+          activeTab === "timeline"
+            ? "border-violet-500 text-violet-400"
+            : "border-transparent text-gray-500 hover:text-gray-300"
+        }`}
+      >
+        <List className="w-4 h-4" />
+        {LEAN
+          ? "Timeline"
+          : t("detail.timeline", { shown: events.length, total: eventsTotal })}
+      </button>
+    </div>
+  );
+
   const viewedSubagent =
     activeTab === "conversation" && subagentView?.sessionId === session.id ? subagentView : null;
 
@@ -1134,7 +1236,7 @@ export function SessionDetail() {
       ref={fillRef}
       className={
         fillLayout
-          ? `animate-fade-in flex flex-col gap-2 overflow-hidden ${fillHeight ? "chat-fill" : ""}`
+          ? `animate-fade-in relative flex flex-col gap-2 overflow-hidden ${fillHeight ? "chat-fill" : ""}`
           : `animate-fade-in ${LEAN ? "space-y-4 sm:space-y-6" : "space-y-8"}`
       }
       style={
@@ -1144,7 +1246,7 @@ export function SessionDetail() {
       }
     >
       {/* Header, banners and tabs; in the chat layout they slide away while scrolling down. */}
-      <div className={fillLayout ? "chat-chrome" : undefined}>
+      <div ref={chromeRef} className={fillLayout ? "chat-chrome" : undefined}>
         <div
           className={
             fillLayout ? "flex flex-col gap-2" : LEAN ? "space-y-4 sm:space-y-6" : "space-y-8"
@@ -1156,11 +1258,15 @@ export function SessionDetail() {
               session={session}
               cost={cost}
               viewedSubagent={viewedSubagent}
+              open={headerOpen}
+              onToggle={() => setHeaderOpen((o) => !o)}
               onBack={goBack}
               onRefresh={() => {
                 void load();
                 window.dispatchEvent(new Event(REFRESH_CHAT_EVENT));
               }}
+              onMenu={fillLayout ? () => window.dispatchEvent(new Event(OPEN_NAV_EVENT)) : undefined}
+              tabs={fillLayout ? tabNav : undefined}
             />
           ) : (
             <>
@@ -1332,55 +1438,7 @@ export function SessionDetail() {
             </Link>
           )}
 
-          {/* Tab Navigation */}
-          <div
-            className={`flex items-center gap-1 border-b border-border ${LEAN ? "flex-shrink-0 overflow-x-auto no-scrollbar" : ""}`}
-          >
-            <button
-              onClick={() => {
-                setActiveTab("agents");
-                setTranscriptNotFound(false);
-              }}
-              className={`flex items-center gap-2 font-medium border-b-2 transition-colors whitespace-nowrap ${TAB_SIZE} ${
-                activeTab === "agents"
-                  ? "border-violet-500 text-violet-400"
-                  : "border-transparent text-gray-500 hover:text-gray-300"
-              }`}
-            >
-              <Bot className="w-4 h-4" />
-              {t("detail.agents")} ({agents.length})
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab("conversation");
-                setTranscriptNotFound(false);
-              }}
-              className={`flex items-center gap-2 font-medium border-b-2 transition-colors whitespace-nowrap ${TAB_SIZE} ${
-                activeTab === "conversation"
-                  ? "border-violet-500 text-violet-400"
-                  : "border-transparent text-gray-500 hover:text-gray-300"
-              }`}
-            >
-              <MessageSquare className="w-4 h-4" />
-              {t("detail.conversation")}
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab("timeline");
-                setTranscriptNotFound(false);
-              }}
-              className={`flex items-center gap-2 font-medium border-b-2 transition-colors whitespace-nowrap ${TAB_SIZE} ${
-                activeTab === "timeline"
-                  ? "border-violet-500 text-violet-400"
-                  : "border-transparent text-gray-500 hover:text-gray-300"
-              }`}
-            >
-              <List className="w-4 h-4" />
-              {LEAN
-                ? "Timeline"
-                : t("detail.timeline", { shown: events.length, total: eventsTotal })}
-            </button>
-          </div>
+          {!fillLayout && tabNav}
         </div>
       </div>
 

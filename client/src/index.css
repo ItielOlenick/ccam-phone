@@ -141,54 +141,65 @@
   backdrop-filter: blur(10px);
   border-bottom: 1px solid rgb(255 255 255 / 0.08);
 }
-/* Chat page: the top bar, session header and tabs slide away while the conversation is scrolled
-   down (lib/chatChrome.ts). The page grows by the top bar's height at the same speed, so the
-   reply bar stays put. Transitions only run around a toggle (data-chat-chrome-anim). */
-html[data-chat-chrome-anim] .mobile-topbar {
-  transition:
-    margin-top 0.3s cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 0.22s ease;
-}
-html[data-chat-chrome="hidden"] .mobile-topbar {
-  position: relative;
-  margin-top: calc(-1 * var(--chat-topbar-h, 0px));
-  opacity: 0;
-  pointer-events: none;
+/* Chat page: the session header is one line and the phone top bar is not shown (the header's
+   details panel has the menu). The header slides away while the conversation is scrolled down or
+   the reply box has focus, and comes back on scrolling up (lib/chatChrome.ts). */
+html[data-chat-page] .mobile-topbar {
+  display: none;
 }
 .chat-fill {
-  height: calc(var(--chat-fill-h) - var(--chat-topbar-h, 0px));
-}
-html[data-chat-chrome="hidden"] .chat-fill {
   height: var(--chat-fill-h);
 }
-html[data-chat-chrome-anim] .chat-fill {
-  transition: height 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+/* The header floats over the top of the conversation and slides out with a transform, so the
+   message list never changes size and the text under it stays still. The list keeps
+   --chat-head-h of padding on top, so the first message isn't covered while the header shows. */
+.chat-fill {
+  position: relative;
 }
 .chat-chrome {
-  display: grid;
-  grid-template-rows: 1fr;
-  flex-shrink: 0;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  padding-bottom: 0.5rem;
+  background: rgb(6 6 10 / 0.92);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  will-change: transform;
 }
-.chat-chrome > * {
-  min-height: 0;
-  overflow: hidden;
+.chat-float {
+  transform: translateY(var(--chat-head-h, 0px));
+  will-change: transform;
 }
-html[data-chat-chrome-anim] .chat-chrome {
+.chat-list {
+  padding-top: var(--chat-head-h, 0px);
+}
+/* Coming back: quick and decelerating. Going away: a little slower. */
+html[data-chat-chrome-anim] .chat-chrome,
+html[data-chat-chrome-anim] .chat-float {
   transition:
-    grid-template-rows 0.3s cubic-bezier(0.2, 0.8, 0.2, 1),
-    margin-bottom 0.3s cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 0.22s ease;
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.16s ease-out;
+}
+html[data-chat-chrome-anim][data-chat-chrome="hidden"] .chat-chrome,
+html[data-chat-chrome-anim][data-chat-chrome="hidden"] .chat-float {
+  transition:
+    transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.2s ease-in;
 }
 html[data-chat-chrome="hidden"] .chat-chrome {
-  grid-template-rows: 0fr;
-  margin-bottom: -0.5rem;
+  /* 0.75rem more: the page padding above the header. */
+  transform: translateY(calc(-100% - 0.75rem));
   opacity: 0;
   pointer-events: none;
 }
+html[data-chat-chrome="hidden"] .chat-float {
+  transform: translateY(0);
+}
 @media (prefers-reduced-motion: reduce) {
-  html[data-chat-chrome-anim] .mobile-topbar,
-  html[data-chat-chrome-anim] .chat-fill,
-  html[data-chat-chrome-anim] .chat-chrome {
+  html[data-chat-chrome-anim] .chat-chrome,
+  html[data-chat-chrome-anim] .chat-float {
     transition: none;
   }
 }

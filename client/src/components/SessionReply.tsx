@@ -37,6 +37,7 @@ import { SpeechBar } from "./Speech";
 import { claudeModelOf, modelLabel } from "../lib/claudeModels";
 import { AttachButton, AttachmentChips, useAttachments, type AttachTextBox } from "./Attachments";
 import { loadBoardSessions } from "../lib/boardSessions";
+import { hideChatChromeForTyping } from "../lib/chatChrome";
 import { clearEnding, endSession, useEndings } from "../lib/sessionEnding";
 import { JobStrip } from "./JobStrip";
 import { SessionTimersLine } from "./SessionTimersCard";
@@ -794,6 +795,7 @@ export function SessionReply({
               value={text}
               onChange={(e) => setText(e.target.value)}
               onPaste={att.onPaste}
+              onFocus={hideChatChromeForTyping}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
               }}

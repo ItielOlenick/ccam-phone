@@ -208,7 +208,13 @@ import { eventBus } from "../../lib/eventBus";
 import { isRemoteDataRefreshMessage } from "../../lib/remoteDataEvents";
 import { MessageList } from "./MessageList";
 import { settlePendingSends, usePendingSends } from "../../lib/drafts";
-import { markUserScroll, trackChatScroll } from "../../lib/chatChrome";
+import {
+  chatTouchMove,
+  chatTouchStart,
+  chatWheel,
+  markUserScroll,
+  trackChatScroll,
+} from "../../lib/chatChrome";
 import {
   readSavedChat,
   saveChat,
@@ -828,7 +834,11 @@ export function ConversationView({
           refresh even when no messages have streamed yet. */}
       {!loading && (!fill || transcripts.length > 1 || sync) && (
         <div
-          className={`flex items-center flex-shrink-0 ${fill ? "gap-2 mb-1.5 min-h-[1.75rem]" : "gap-3 mb-3"}`}
+          className={`flex items-center flex-shrink-0 ${
+            fill
+              ? "chat-float pointer-events-none absolute left-0 right-0 top-0 z-10 gap-2 min-h-[1.75rem] [&>*]:pointer-events-auto"
+              : "gap-3 mb-3"
+          }`}
         >
           {transcripts.length > 1 && (
             <div className="relative">
@@ -902,13 +912,30 @@ export function ConversationView({
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        onTouchStart={fill ? () => markUserScroll(60_000) : undefined}
+        onTouchStart={
+          fill
+            ? (e) => {
+                markUserScroll(60_000);
+                chatTouchStart(e.touches[0]?.clientY ?? 0);
+              }
+            : undefined
+        }
+        onTouchMove={
+          fill ? (e) => chatTouchMove(e.touches[0]?.clientY ?? 0, e.currentTarget) : undefined
+        }
         onTouchEnd={fill ? () => markUserScroll(400, true) : undefined}
-        onWheel={fill ? () => markUserScroll(400) : undefined}
+        onWheel={
+          fill
+            ? (e) => {
+                markUserScroll(400);
+                chatWheel(e.deltaY, e.currentTarget);
+              }
+            : undefined
+        }
         onPointerDown={fill ? () => markUserScroll(60_000) : undefined}
         onPointerUp={fill ? () => markUserScroll(400, true) : undefined}
         data-testid="transcript-scroll-container"
-        className={`flex-1 overflow-y-auto ${fill ? "min-h-0 overscroll-contain" : ""}`}
+        className={`flex-1 overflow-y-auto ${fill ? "chat-list min-h-0 overscroll-contain" : ""}`}
         style={fill ? undefined : { maxHeight: "calc(100vh - 320px)", minHeight: 200 }}
       >
         <div ref={historySentinelRef} aria-hidden="true" className="h-px" />
