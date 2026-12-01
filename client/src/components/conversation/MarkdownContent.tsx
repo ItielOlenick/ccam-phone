@@ -203,7 +203,7 @@ import { CodeBlock } from "./CodeBlock";
 type Block =
   | { kind: "code"; lang: string; code: string }
   | { kind: "heading"; level: number; text: string }
-  | { kind: "list"; ordered: boolean; items: string[] }
+  | { kind: "list"; ordered: boolean; start?: number; items: string[] }
   | { kind: "quote"; text: string }
   | { kind: "hr" }
   | {
@@ -226,6 +226,13 @@ const HR_RE = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/;
 const UL_RE = /^(\s*)([-*+])\s+(.*)$/;
 /** Ordered list item such as `1.`. */
 const OL_RE = /^(\s*)(\d+)\.\s+(.*)$/;
+/** Width of a line's leading whitespace, counting a tab as four spaces. */
+function indentOf(line: string): number {
+  const lead = line.match(/^[ \t]*/)![0];
+  return lead.replace(/\t/g, "    ").length;
+}
+/** Block syntax (a list, fence, or quote) on any line, meaning an item needs a full render. */
+const NESTED_BLOCK_RE = /^\s*([-*+]\s|\d+\.\s|```|~~~|>)/m;
 /** Block quote line starting with `>`. */
 const QUOTE_RE = /^\s*>\s?(.*)$/;
 /** Table header divider row, such as `| --- | :---: |`. */
@@ -357,27 +364,49 @@ function parseBlocks(src: string): Block[] {
     if (ulMatch || olMatch) {
       const ordered = !!olMatch;
       const itemRe = ordered ? OL_RE : UL_RE;
+      const baseIndent = indentOf(line);
+      const start = olMatch ? parseInt(olMatch[2]!, 10) : undefined;
       const items: string[] = [];
+      /** Index of the next non-blank line at or after `from`. */
+      const nextFilled = (from: number) => {
+        let j = from;
+        while (j < lines.length && lines[j]!.trim() === "") j++;
+        return j;
+      };
       while (i < lines.length) {
         const m = lines[i]!.match(itemRe);
-        if (m) {
-          items.push(m[3]!);
-          i++;
-          while (
-            i < lines.length &&
-            lines[i]!.trim() !== "" &&
-            !lines[i]!.match(UL_RE) &&
-            !lines[i]!.match(OL_RE) &&
-            /^\s+\S/.test(lines[i]!)
-          ) {
-            items[items.length - 1] += "\n" + lines[i]!.trim();
-            i++;
+        if (!m || indentOf(lines[i]!) > baseIndent) break;
+        i++;
+        // Lines indented past the marker belong to this item (continuations, nested lists, code).
+        // A blank line keeps the item open only when indented content follows it.
+        const body: string[] = [];
+        while (i < lines.length) {
+          const l = lines[i]!;
+          if (l.trim() === "") {
+            const j = nextFilled(i);
+            if (j < lines.length && indentOf(lines[j]!) > baseIndent) {
+              body.push("");
+              i++;
+              continue;
+            }
+            break;
           }
-        } else {
+          if (indentOf(l) > baseIndent) {
+            body.push(l);
+            i++;
+            continue;
+          }
           break;
         }
+        const cut = Math.min(...body.filter((l) => l.trim() !== "").map(indentOf));
+        items.push([m[3]!, ...body.map((l) => l.slice(Math.min(cut, indentOf(l))))].join("\n"));
+        // Blank lines between two items of the same list don't end the list.
+        const j = nextFilled(i);
+        if (j > i && j < lines.length && itemRe.test(lines[j]!) && indentOf(lines[j]!) <= baseIndent) {
+          i = j;
+        }
       }
-      blocks.push({ kind: "list", ordered, items });
+      blocks.push({ kind: "list", ordered, start, items });
       continue;
     }
 
@@ -559,6 +588,17 @@ function renderListItem(item: string, key: string): React.ReactNode {
       </span>
     );
   }
+  const nl = item.indexOf("\n");
+  if (nl !== -1 && NESTED_BLOCK_RE.test(item.slice(nl + 1))) {
+    return (
+      <>
+        {renderInline(item.slice(0, nl), key)}
+        <div className="mt-1">
+          <MarkdownContent text={item.slice(nl + 1)} dense />
+        </div>
+      </>
+    );
+  }
   return renderInline(item, key);
 }
 
@@ -610,6 +650,7 @@ export function MarkdownContent({ text, dense = false }: MarkdownContentProps) {
               return (
                 <ol
                   key={idx}
+                  start={b.start !== undefined && b.start !== 1 ? b.start : undefined}
                   className="list-decimal pl-5 space-y-1 marker:text-gray-500 marker:font-mono marker:text-xs"
                 >
                   {b.items.map((item, i) => (
