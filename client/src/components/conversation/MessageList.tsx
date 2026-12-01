@@ -845,6 +845,57 @@ export function MessageList({ messages, loading }: MessageListProps) {
         const continued = LEAN && !msg.pending && shownSender === sender;
         shownSender = sender;
 
+        // Lean: the user's own messages are right-hand bubbles, so it's clear where each one
+        // starts and stops between the agent's full-width replies (user, 12/01).
+        const bubble = LEAN && sender === "user";
+        if (bubble) {
+          return (
+            <div
+              key={idx}
+              data-pending={msg.pending ? "true" : undefined}
+              data-bubble="user"
+              className={`flex justify-end pl-8 sm:pl-16 ${continued ? "mt-1.5" : "mt-4"}${msg.pending && msg.sendState !== "failed" ? " opacity-60" : ""}`}
+            >
+              <div className="min-w-0 max-w-full space-y-2 rounded-2xl rounded-br-md border border-blue-400/25 bg-blue-500/[0.14] px-3.5 py-2.5 text-gray-100">
+                {msg.content.map((block, bIdx) => {
+                  if (block.type === "image" && block.src) {
+                    return (
+                      <TranscriptImage
+                        key={bIdx}
+                        src={block.src}
+                        alt={block.alt || "Attached image"}
+                      />
+                    );
+                  }
+                  if (block.type !== "text" || !block.text) return null;
+                  const notice = renderNotice(block.text, bIdx);
+                  if (notice) return notice;
+                  if (hasTuiTags(block.text)) {
+                    return (
+                      <div key={bIdx} className="space-y-2 min-w-0">
+                        {parseTuiSegments(block.text).map((sg, sIdx) => renderSegment(sg, sIdx))}
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={bIdx} className="min-w-0">
+                      <MarkdownContent text={tidyUserText(stripAnsi(block.text))} />
+                    </div>
+                  );
+                })}
+                <div className="-mb-1 flex items-center justify-end gap-2">
+                  {msg.pending && <SendState msg={msg} />}
+                  {msg.timestamp && !msg.pending && (
+                    <span className="font-mono text-[10px] text-blue-200/50">
+                      {formatLocalTime(msg.timestamp)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        }
+
         return (
           <div
             key={idx}

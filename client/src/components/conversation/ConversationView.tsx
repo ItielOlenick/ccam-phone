@@ -200,7 +200,7 @@
  *
  * ----------------------------------------------------------------------------- */
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Loader2, ArrowDown, MessagesSquare, RefreshCw } from "lucide-react";
 import { api } from "../../lib/api";
@@ -825,6 +825,24 @@ export function ConversationView({
     }
   }, [loading, scrollToBottom]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Chat layout: the transcript picker floats over the list (like the header), so the list
+  // keeps its height as extra top padding and the first message isn't hidden under it.
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const [toolbarPad, setToolbarPad] = useState(0);
+  const pickerShown = fill && !loading && transcripts.length > 1;
+  useLayoutEffect(() => {
+    const el = toolbarRef.current;
+    if (!pickerShown || !el) {
+      setToolbarPad(0);
+      return;
+    }
+    const measure = () => setToolbarPad(el.offsetHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [pickerShown]);
+
   return (
     <div
       className={`relative flex flex-col ${fill ? "min-h-0 flex-1" : ""}`}
@@ -834,9 +852,12 @@ export function ConversationView({
           refresh even when no messages have streamed yet. */}
       {!loading && (!fill || transcripts.length > 1 || sync) && (
         <div
+          ref={toolbarRef}
           className={`flex items-center flex-shrink-0 ${
             fill
-              ? "chat-float pointer-events-none absolute left-0 right-0 top-0 z-10 gap-2 min-h-[1.75rem] [&>*]:pointer-events-auto"
+              ? `chat-float pointer-events-none absolute left-0 right-0 top-0 z-10 gap-2 min-h-[1.75rem] [&>*]:pointer-events-auto ${
+                  transcripts.length > 1 ? "chat-float-bar pb-1.5" : ""
+                }`
               : "gap-3 mb-3"
           }`}
         >
@@ -936,7 +957,13 @@ export function ConversationView({
         onPointerUp={fill ? () => markUserScroll(400, true) : undefined}
         data-testid="transcript-scroll-container"
         className={`flex-1 overflow-y-auto ${fill ? "chat-list min-h-0 overscroll-contain" : ""}`}
-        style={fill ? undefined : { maxHeight: "calc(100vh - 320px)", minHeight: 200 }}
+        style={
+          fill
+            ? toolbarPad
+              ? { paddingTop: `calc(var(--chat-head-h, 0px) + ${toolbarPad}px)` }
+              : undefined
+            : { maxHeight: "calc(100vh - 320px)", minHeight: 200 }
+        }
       >
         <div ref={historySentinelRef} aria-hidden="true" className="h-px" />
         {/* History loading indicator */}

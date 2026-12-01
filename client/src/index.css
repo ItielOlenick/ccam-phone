@@ -163,7 +163,7 @@ html[data-chat-page] .mobile-topbar {
   right: 0;
   z-index: 20;
   padding-bottom: 0.5rem;
-  background: rgb(6 6 10 / 0.92);
+  background: rgb(6 6 10 / 0.97);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   will-change: transform;
@@ -171,6 +171,11 @@ html[data-chat-page] .mobile-topbar {
 .chat-float {
   transform: translateY(var(--chat-head-h, 0px));
   will-change: transform;
+}
+.chat-float-bar {
+  background: rgb(6 6 10 / 0.97);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 .chat-list {
   padding-top: var(--chat-head-h, 0px);
