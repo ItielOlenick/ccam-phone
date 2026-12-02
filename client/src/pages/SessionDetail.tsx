@@ -376,8 +376,9 @@ const EVENTS_REFRESH_DEBOUNCE_MS = 500;
 const TAB_SIZE = LEAN ? "px-3 py-2 text-[13px]" : "px-4 py-2.5 text-sm";
 
 /**
- * Lean session header: one line (back, title, status, expand). Model, id, start time, cost,
- * folder, refresh and (on the chat page) the menu and tabs sit in a panel the expand button opens.
+ * Lean session header: one line (back, or the menu on the phone chat page; title, status, expand).
+ * Model, id, start time, cost, folder, refresh and (on the chat page) the tabs sit in a panel the
+ * expand button opens.
  */
 function LeanSessionHeader({
   session,
@@ -407,11 +408,25 @@ function LeanSessionHeader({
   return (
     <div className="flex-shrink-0 space-y-2">
       <div className="flex h-10 items-center gap-1">
+        {/* Chat page on a phone: the menu takes the back button's place (the top bar is hidden
+            there). The system back gesture still goes back; wide screens keep the arrow. */}
+        {onMenu && (
+          <button
+            type="button"
+            onClick={onMenu}
+            aria-label="Open menu"
+            className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full text-gray-300 hover:bg-surface-2 lg:hidden"
+          >
+            <Menu className="h-[18px] w-[18px]" />
+          </button>
+        )}
         <button
           type="button"
           onClick={onBack}
           aria-label="Back"
-          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full text-gray-300 hover:bg-surface-2"
+          className={`h-9 w-9 flex-shrink-0 items-center justify-center rounded-full text-gray-300 hover:bg-surface-2 ${
+            onMenu ? "hidden lg:flex" : "flex"
+          }`}
         >
           <ArrowLeft className="h-4 w-4" />
         </button>
@@ -500,15 +515,6 @@ function LeanSessionHeader({
             >
               <RefreshCw className="h-3.5 w-3.5" /> Refresh
             </button>
-            {onMenu && (
-              <button
-                type="button"
-                onClick={onMenu}
-                className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-gray-300 lg:hidden"
-              >
-                <Menu className="h-3.5 w-3.5" /> Menu
-              </button>
-            )}
           </div>
           {tabs}
         </div>
@@ -1221,9 +1227,7 @@ export function SessionDetail() {
         }`}
       >
         <List className="w-4 h-4" />
-        {LEAN
-          ? "Timeline"
-          : t("detail.timeline", { shown: events.length, total: eventsTotal })}
+        {LEAN ? "Timeline" : t("detail.timeline", { shown: events.length, total: eventsTotal })}
       </button>
     </div>
   );
@@ -1265,7 +1269,9 @@ export function SessionDetail() {
                 void load();
                 window.dispatchEvent(new Event(REFRESH_CHAT_EVENT));
               }}
-              onMenu={fillLayout ? () => window.dispatchEvent(new Event(OPEN_NAV_EVENT)) : undefined}
+              onMenu={
+                fillLayout ? () => window.dispatchEvent(new Event(OPEN_NAV_EVENT)) : undefined
+              }
               tabs={fillLayout ? tabNav : undefined}
             />
           ) : (
