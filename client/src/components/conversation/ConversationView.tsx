@@ -290,6 +290,8 @@ export function ConversationView({
   const [error, setError] = useState<string | null>(null);
   const [transcripts, setTranscripts] = useState<TranscriptInfo[]>([]);
   const [showNewMsg, setShowNewMsg] = useState(false);
+  // True once the reader has scrolled well above the newest message: shows the jump-to-latest button.
+  const [farFromBottom, setFarFromBottom] = useState(false);
   /** The transcript `messages` were loaded from; behind `viewing` during a switch. */
   const [messagesOf, setMessagesOf] = useState<string | null>(null);
   const viewing = `${sessionId}|${selectedTranscript ?? "main"}`;
@@ -384,6 +386,7 @@ export function ConversationView({
     async function load() {
       setError(null);
       setShowNewMsg(false);
+      setFarFromBottom(false);
       const saved = readSavedChat(viewing);
       if (saved) {
         putMessages(saved.messages);
@@ -720,6 +723,21 @@ export function ConversationView({
     });
   }, []);
 
+  /** The jump-to-latest button: glides down instead of snapping, unless the user prefers less motion. */
+  const jumpToLatest = useCallback(() => {
+    const container = scrollContainerRef.current;
+    setShowNewMsg(false);
+    if (!container) return;
+    const reduce =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof container.scrollTo === "function") {
+      container.scrollTo({ top: container.scrollHeight, behavior: reduce ? "auto" : "smooth" });
+    } else {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, []);
+
   // Listen for scroll events: detect bottom position + trigger history load
   const handleScroll = useCallback(() => {
     const container = scrollContainerRef.current;
@@ -728,8 +746,11 @@ export function ConversationView({
     if (fill) trackChatScroll(container);
 
     // Detect if at bottom
-    const atBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 100;
+    const fromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    const atBottom = fromBottom < 100;
     isAtBottomRef.current = atBottom;
+    // Offer the jump button only after more than about half a screen of scrolling up.
+    setFarFromBottom(fromBottom > Math.max(320, container.clientHeight * 0.6));
 
     // Hide "new messages" indicator when scrolled to bottom
     if (atBottom) {
@@ -1006,19 +1027,39 @@ export function ConversationView({
         )}
       </div>
 
-      {/* New messages indicator */}
-      {showNewMsg && (
-        <button
-          onClick={() => {
-            scrollToBottom();
-            setShowNewMsg(false);
-          }}
-          className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-violet-600 hover:bg-violet-500 text-white text-xs font-medium px-3 py-1.5 rounded-full shadow-lg transition-colors z-10"
-        >
-          <ArrowDown className="w-3 h-3" />
-          New messages
-        </button>
-      )}
+      {/* Jump to latest: shows after scrolling up a bit, carries a dot when new messages came in */}
+      {(() => {
+        const visible = !loading && (farFromBottom || showNewMsg);
+        const label = showNewMsg ? "New messages, jump to latest" : "Jump to latest";
+        return (
+          <button
+            type="button"
+            onClick={jumpToLatest}
+            aria-label={label}
+            title={label}
+            aria-hidden={!visible}
+            tabIndex={visible ? 0 : -1}
+            data-testid="jump-to-latest"
+            className={`absolute bottom-3 right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur transition-all duration-200 ease-out focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60 ${
+              showNewMsg
+                ? "border-violet-400/40 bg-violet-600 text-white hover:bg-violet-500"
+                : "border-surface-3 bg-surface-2/90 text-gray-300 hover:border-violet-500/40 hover:text-white"
+            } ${
+              visible
+                ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
+                : "pointer-events-none translate-y-2 scale-90 opacity-0"
+            }`}
+          >
+            <ArrowDown className="h-4 w-4" />
+            {showNewMsg && (
+              <span
+                aria-hidden="true"
+                className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-surface-1 bg-emerald-400"
+              />
+            )}
+          </button>
+        );
+      })()}
     </div>
   );
 }

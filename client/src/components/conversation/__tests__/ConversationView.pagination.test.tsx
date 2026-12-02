@@ -140,6 +140,7 @@
  * - loads older messages when scrolling to the top
  * - merges Cursor prompt hand-off when session_updated arrives
  * - announces incremental id-less Claude and Codex messages away from the bottom
+ * - offers jump to latest only after scrolling well above the newest message
  *
  * Maintenance rules
  * - Keep assertions at observable boundaries: rendered output, public return values, emitted events, or
@@ -376,5 +377,51 @@ describe("ConversationView history pagination", () => {
 
     await screen.findByText("New id-less response");
     expect(screen.getByRole("button", { name: /new messages/i })).toBeInTheDocument();
+  });
+
+  it("offers jump to latest only after scrolling well above the newest message", async () => {
+    mocks.transcript.mockResolvedValueOnce(
+      result(
+        [
+          {
+            type: "assistant",
+            sender: "assistant",
+            timestamp: null,
+            content: [{ type: "text", text: "Long reply" }],
+          },
+        ],
+        1,
+        1,
+        false
+      )
+    );
+
+    render(<ConversationView sessionId="claude-session" />);
+    await screen.findByText("Long reply");
+
+    const container = screen.getByTestId("transcript-scroll-container");
+    const scrollTo = vi.fn();
+    Object.defineProperties(container, {
+      scrollHeight: { configurable: true, value: 3_000 },
+      clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 2_300 },
+      scrollTo: { configurable: true, value: scrollTo },
+    });
+
+    // 100px above the bottom: no button yet.
+    fireEvent.scroll(container);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+
+    // A screen and a half up: the button appears and glides to the newest message.
+    container.scrollTop = 1_500;
+    fireEvent.scroll(container);
+    const jump = screen.getByRole("button", { name: "Jump to latest" });
+    fireEvent.click(jump);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 3_000, behavior: "smooth" });
+
+    // Back at the bottom: hidden again.
+    container.scrollTop = 2_400;
+    fireEvent.scroll(container);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
   });
 });
