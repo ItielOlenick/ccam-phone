@@ -1451,6 +1451,34 @@ describe("background work of a session", () => {
     fs.rmSync(dir, { recursive: true });
   });
 
+  test("a subagent that reported its end does not count, one paused on its own work does", () => {
+    const dir = path.join(TMP, "bg", "abc", "subagents");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "agent-a1.jsonl"), "{}\n");
+    const note = (status, summary, extra = "", ms = 1000) => ({
+      type: "user",
+      origin: { kind: "task-notification" },
+      timestamp: new Date(Date.now() + ms).toISOString(),
+      message: {
+        content: `<task-notification>\n<task-id>a1</task-id>\n<status>${status}</status>\n<summary>${summary}</summary>${extra}\n</task-notification>`,
+      },
+    });
+    const r = reader({ shells: () => [] });
+    write([note("completed", 'Agent "w" completed')]);
+    assert.deepEqual(r.items(live), [], "reported done after its last write");
+    write([
+      note(
+        "completed",
+        'Agent "w" is waiting on its own background work',
+        "\n<note>This agent stopped with background work of its own still running.</note>"
+      ),
+    ]);
+    assert.deepEqual(r.items(live), ["a subagent"], "paused, not done");
+    write([note("completed", 'Agent "w" completed', "", -60_000)]);
+    assert.deepEqual(r.items(live), ["a subagent"], "wrote again after its report");
+    fs.rmSync(dir, { recursive: true });
+  });
+
   test("finds real child shells of a process", async () => {
     const { spawn } = require("node:child_process");
     const { commandShells } = require("../lib/session-background");

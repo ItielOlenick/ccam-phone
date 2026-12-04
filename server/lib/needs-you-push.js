@@ -5,8 +5,12 @@
  * Enabled with CCAM_PUSH_NEEDS_YOU=1. It watches `session_updated` broadcasts and pushes when a
  * live session's waiting reason changes to "notification" (a permission prompt or other blocking
  * notice) or "stop" (the turn finished), and `notifyQuestion` is called from the PreToolUse hook
- * when the agent asks with AskUserQuestion. One push per session per 15 s at most; each push
- * carries the session page URL and replaces the previous push for the same session (tag).
+ * when the agent asks with AskUserQuestion. A finished turn is not pushed while the session still
+ * has background work running (commands, monitors, subagents, timers): that work wakes the agent
+ * again, and the turn that ends with nothing left running is the one pushed. One push per session
+ * per 15 s at most; a push inside that window is sent when it ends, if the session still waits,
+ * instead of being dropped. Each push carries the session page URL and replaces the previous push
+ * for the same session (tag).
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -21,6 +25,15 @@ const MIN_GAP_MS = 15_000;
 let lastReason = null;
 /** sessionId -> time of the last push. */
 const lastPushAt = new Map();
+/** sessionId -> { timer, kind } for a push held back by MIN_GAP_MS. */
+const held = new Map();
+
+let deps = {
+  now: () => Date.now(),
+  send: (title, body, extra) => require("./push").sendPushToAll(db().db, title, body, extra),
+  getSession: (id) => db().stmts.getSession.get(id),
+  background: null,
+};
 
 function db() {
   return require("../db");
@@ -52,15 +65,59 @@ const BODY = {
   stop: "Finished its turn. Your move.",
 };
 
+/** What the live session still has running, as words; [] when nothing or it can't be told. */
+function stillRunning(sessionId) {
+  try {
+    if (deps.background) return deps.background(sessionId);
+    const proc = require("./session-process");
+    const live = proc.liveSessions().find((l) => l.sessionId === sessionId);
+    if (!live) return [];
+    reader ??= require("./session-background").createBackgroundReader(proc);
+    return reader.items(live);
+  } catch {
+    return [];
+  }
+}
+let reader = null;
+
+/** Is this still worth a push now? A finished turn only when nothing is left running. */
+function wanted(s, kind) {
+  if (kind === "question") return true;
+  if (s.status !== "active" || s.awaiting_reason !== kind) return false;
+  return kind !== "stop" || stillRunning(s.id).length === 0;
+}
+
+function send(s, kind) {
+  lastPushAt.set(s.id, deps.now());
+  deps
+    .send(titleFor(s), BODY[kind], { url: `/sessions/${s.id}`, tag: `session-${s.id}` })
+    .catch((err) => console.warn("[push] needs-you push failed:", err.message));
+}
+
 function push(s, kind) {
-  const now = Date.now();
-  if (now - (lastPushAt.get(s.id) || 0) < MIN_GAP_MS) return;
-  lastPushAt.set(s.id, now);
-  const { sendPushToAll } = require("./push");
-  sendPushToAll(db().db, titleFor(s), BODY[kind], {
-    url: `/sessions/${s.id}`,
-    tag: `session-${s.id}`,
-  }).catch((err) => console.warn("[push] needs-you push failed:", err.message));
+  if (!wanted(s, kind)) return;
+  const wait = MIN_GAP_MS - (deps.now() - (lastPushAt.get(s.id) || 0));
+  if (wait <= 0) {
+    clearTimeout(held.get(s.id)?.timer);
+    held.delete(s.id);
+    send(s, kind);
+    return;
+  }
+  // Inside the gap: hold it, keeping the newest kind, and send it when the gap ends if still due.
+  const prev = held.get(s.id);
+  if (prev) clearTimeout(prev.timer);
+  const timer = setTimeout(() => {
+    held.delete(s.id);
+    let now;
+    try {
+      now = deps.getSession(s.id);
+    } catch {
+      return;
+    }
+    if (now && (kind === "question" || wanted(now, kind))) send(now, kind);
+  }, wait);
+  timer.unref?.();
+  held.set(s.id, { timer, kind });
 }
 
 /** Called for every WebSocket broadcast. */
@@ -78,11 +135,20 @@ function observe(type, data) {
 function notifyQuestion(sessionId) {
   if (!ENABLED || !sessionId) return;
   try {
-    const s = db().stmts.getSession.get(sessionId);
+    const s = deps.getSession(sessionId);
     if (s) push(s, "question");
   } catch {
     /* ignore */
   }
 }
 
-module.exports = { observe, notifyQuestion };
+/** For tests: replace clock, sender, session lookup or background check, and reset state. */
+function _setDeps(over) {
+  deps = { ...deps, ...over };
+  lastReason = new Map();
+  lastPushAt.clear();
+  for (const h of held.values()) clearTimeout(h.timer);
+  held.clear();
+}
+
+module.exports = { observe, notifyQuestion, _setDeps };

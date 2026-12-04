@@ -2,8 +2,10 @@
  * @file session-background.js
  * @description What a Claude session still has running when its turn is over: background commands and
  * monitors (child shells of its process), subagents (their logs are being written) and timers set inside
- * it. Used so a job with a watcher is not shown as done, and so its session is not closed under it. Also
- * tells whether a person typed in a conversation, ever or since a time.
+ * it. Used so a job with a watcher is not shown as done, so its session is not closed under it, and so
+ * the "needs you" push skips a turn that ends while work still runs. A subagent that reported its end
+ * after its last log write is over. Also tells whether a person typed in a conversation, ever or
+ * since a time.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -124,17 +126,58 @@ function startedWork(file) {
   return [...open.values()].filter(Boolean);
 }
 
-/** Subagents of a session whose log was written to just now, started since a time. */
+/**
+ * When each background subagent last reported that it ended (agent id -> ms). A report that says the
+ * agent "stopped with background work of its own still running" is not an end: it may resume.
+ */
+function agentEnds(transcript) {
+  const ends = new Map();
+  for (const line of tail(transcript).split("\n")) {
+    if (!line.includes("<task-notification")) continue;
+    let e;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (e.isSidechain) continue;
+    const c = e.message?.content ?? e.attachment?.prompt ?? e.content;
+    const said =
+      typeof c === "string" ? c : Array.isArray(c) ? c.map((b) => b.text || "").join("\n") : "";
+    for (const note of said.split("</task-notification>")) {
+      const id = /<task-id>([^<]+)</.exec(note)?.[1];
+      if (!id || !/<status>(completed|failed|killed|stopped)</.test(note)) continue;
+      if (
+        /background work of its own still running|waiting on its own background work/.test(note)
+      ) {
+        ends.delete(id);
+        continue;
+      }
+      const at = Date.parse(e.timestamp);
+      if (Number.isFinite(at)) ends.set(id, at);
+    }
+  }
+  return ends;
+}
+
+/**
+ * Subagents of a session whose log was written to just now, started since a time. One that reported
+ * its end after its last write is over, even if that write was recent.
+ */
 function runningAgents(transcript, now, since) {
   const dir = path.join(path.dirname(transcript), path.basename(transcript, ".jsonl"), "subagents");
   try {
-    return fs
+    const files = fs
       .readdirSync(dir)
       .filter((f) => f.endsWith(".jsonl"))
-      .filter((f) => {
-        const st = fs.statSync(path.join(dir, f));
-        return now - st.mtimeMs < AGENT_QUIET_MS && st.birthtimeMs >= since;
-      }).length;
+      .map((f) => ({ f, st: fs.statSync(path.join(dir, f)) }))
+      .filter(({ st }) => now - st.mtimeMs < AGENT_QUIET_MS && st.birthtimeMs >= since);
+    if (files.length === 0) return 0;
+    const ends = agentEnds(transcript);
+    return files.filter(({ f, st }) => {
+      const ended = ends.get(f.replace(/^agent-/, "").replace(/\.jsonl$/, ""));
+      return !(ended >= st.mtimeMs - 2000);
+    }).length;
   } catch {
     return 0;
   }
