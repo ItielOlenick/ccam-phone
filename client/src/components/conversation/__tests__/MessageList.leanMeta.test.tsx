@@ -1,7 +1,7 @@
 /**
  * @file MessageList.leanMeta.test.tsx
  * @description Verifies that, in the phone (lean) chat, agent messages after the first in a run
- * keep the header line with their time and token counts (without the name), and tool-only rows don't.
+ * tool calls included, keep the header line with their time and token counts, without the name.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 import { describe, it, expect, vi } from "vitest";
@@ -23,7 +23,7 @@ function agent(partial: Partial<TranscriptMessage>): TranscriptMessage {
 }
 
 describe("MessageList — lean continued rows", () => {
-  it("keeps time and tokens on each later agent message, not on tool-only rows", () => {
+  it("keeps time and tokens on every later agent row, tool calls included", () => {
     const messages: TranscriptMessage[] = [
       agent({
         usage: { input_tokens: 100, output_tokens: 10 },
@@ -45,17 +45,23 @@ describe("MessageList — lean continued rows", () => {
     render(<MessageList messages={messages} loading={false} />);
 
     const headers = screen.getAllByTestId("message-header");
-    const [, second, , fourth] = headers as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+    const [, second, third, fourth] = headers as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
     const shown = headers.filter((h) => !h.className.split(" ").includes("hidden"));
-    // Rows 1, 2 and 4 keep the line; the tool-only row 3 doesn't.
+    // Every row keeps the line, the tool-only row 3 too.
     expect(headers).toHaveLength(4);
-    expect(shown).toEqual([headers[0], second, fourth]);
+    expect(shown).toEqual(headers);
     // The name only on the first row of the run.
     expect(screen.getAllByText("Assistant")).toHaveLength(1);
     // Later message: its time and token counts.
     expect(second.textContent).toMatch(/\d\d:\d\d/);
     expect(within(second).getByText(/^↓/)).toBeInTheDocument();
     expect(within(second).getByText(/^↑/)).toBeInTheDocument();
+    expect(within(third).getByText(/^↑/)).toBeInTheDocument();
     // A row with no tokens keeps its time, without zero counts.
     expect(fourth.textContent).toMatch(/\d\d:\d\d/);
     expect(within(fourth).queryByText(/^↓/)).toBeNull();

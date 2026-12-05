@@ -914,13 +914,9 @@ export function MessageList({ messages, loading }: MessageListProps) {
 
             {/* Message body */}
             <div className="flex-1 min-w-0 space-y-2">
-              {/* Header line. A continued run leaves out the name, and keeps the line (time,
-                  tokens, Listen) only on messages the agent wrote, not on tool-only rows
-                  (user, 12/05). */}
-              <div
-                data-testid="message-header"
-                className={`items-center gap-2 flex-wrap ${continued && !spoken ? "hidden" : "flex"}`}
-              >
+              {/* Header line on every row, tool calls included: tokens, time, Listen. A
+                  continued run only leaves out the name (user, 12/05). */}
+              <div data-testid="message-header" className="flex items-center gap-2 flex-wrap">
                 {!continued && (
                   <span className={`text-xs font-semibold tracking-wide ${style.headerText}`}>
                     {style.label}
