@@ -841,9 +841,11 @@ export function MessageList({ messages, loading }: MessageListProps) {
         const style = SENDER_STYLES[sender] ?? SENDER_STYLES.user;
         const SenderIcon = style.icon;
         const spoken = LEAN ? spokenText(msg) : "";
-        // Lean: a run of rows from one sender shows the name and time once, like a chat app.
+        // Lean: a run of rows from one sender shows the name once, like a chat app.
         const continued = LEAN && !msg.pending && shownSender === sender;
         shownSender = sender;
+        const hasTokens =
+          !!msg.usage && (msg.usage.input_tokens > 0 || msg.usage.output_tokens > 0);
 
         // Lean: the user's own messages are right-hand bubbles, so it's clear where each one
         // starts and stops between the agent's full-width replies (user, 12/01).
@@ -911,15 +913,14 @@ export function MessageList({ messages, loading }: MessageListProps) {
             </div>
 
             {/* Message body */}
-            <div className={`flex-1 min-w-0 space-y-2 ${continued && spoken ? "pr-7" : ""}`}>
-              {/* On a continued run the small Listen button sits in the row's corner. */}
-              {continued && spoken && (
-                <span className="absolute right-2 top-1">
-                  <ListenButton text={spoken} />
-                </span>
-              )}
-              {/* Header line (left out on a continued run) */}
-              <div className={`items-center gap-2 flex-wrap ${continued ? "hidden" : "flex"}`}>
+            <div className="flex-1 min-w-0 space-y-2">
+              {/* Header line. A continued run leaves out the name, and keeps the line (time,
+                  tokens, Listen) only on messages the agent wrote, not on tool-only rows
+                  (user, 12/05). */}
+              <div
+                data-testid="message-header"
+                className={`items-center gap-2 flex-wrap ${continued && !spoken ? "hidden" : "flex"}`}
+              >
                 {!continued && (
                   <span className={`text-xs font-semibold tracking-wide ${style.headerText}`}>
                     {style.label}
@@ -934,7 +935,7 @@ export function MessageList({ messages, loading }: MessageListProps) {
                 )}
                 {/* Token counts, also on phones; left out when both are 0 (Code Mode's inner
                     tool calls are logged as <synthetic> rows with no tokens). */}
-                {msg.usage && (msg.usage.input_tokens > 0 || msg.usage.output_tokens > 0) && (
+                {hasTokens && msg.usage && (
                   <span className="text-[10px] text-gray-500 font-mono items-center gap-1 inline-flex">
                     <span className="text-emerald-300/70">↓ {fmt(msg.usage.input_tokens)}</span>
                     <span className="text-gray-700">·</span>
@@ -942,7 +943,7 @@ export function MessageList({ messages, loading }: MessageListProps) {
                   </span>
                 )}
                 {msg.pending && <SendState msg={msg} />}
-                {msg.timestamp && !msg.pending && !continued && (
+                {msg.timestamp && !msg.pending && (
                   <span className="text-[10px] text-gray-600 ml-auto font-mono">
                     {formatLocalTime(msg.timestamp)}
                   </span>
