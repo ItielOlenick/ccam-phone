@@ -312,6 +312,29 @@ describe("MessageList — sender attribution", () => {
     expect(screen.getByText("private reasoning")).toBeInTheDocument();
   });
 
+  it("shows token counts on real turns and leaves them off rows with no tokens", () => {
+    const messages: TranscriptMessage[] = [
+      msg({
+        type: "assistant",
+        sender: "assistant",
+        model: "claude-opus-5-5",
+        usage: { input_tokens: 1200, output_tokens: 345 },
+        content: [{ type: "text", text: "Real turn" }],
+      }),
+      msg({ type: "user", sender: "user", content: [{ type: "text", text: "ok" }] }),
+      msg({
+        type: "assistant",
+        sender: "assistant",
+        model: "<synthetic>",
+        usage: { input_tokens: 0, output_tokens: 0 },
+        content: [{ type: "text", text: "Code Mode inner call" }],
+      }),
+    ];
+    render(<MessageList messages={messages} loading={false} />);
+    expect(screen.getAllByText(/^↓/)).toHaveLength(1);
+    expect(screen.getAllByText(/^↑/)).toHaveLength(1);
+  });
+
   it("shows a tool call's description under the tool name while the block is folded", () => {
     const messages: TranscriptMessage[] = [
       msg({

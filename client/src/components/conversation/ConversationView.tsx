@@ -387,6 +387,8 @@ export function ConversationView({
       setError(null);
       setShowNewMsg(false);
       setFarFromBottom(false);
+      // A chat always opens at its newest message.
+      isAtBottomRef.current = true;
       const saved = readSavedChat(viewing);
       if (saved) {
         putMessages(saved.messages);
@@ -417,6 +419,7 @@ export function ConversationView({
             });
             if (cancelled) return;
             applyLatest(latest);
+            if (isAtBottomRef.current) scrollToBottom();
           } else if (delta.messages.length > 0) {
             boundariesRef.current = [
               ...boundariesRef.current,
@@ -428,6 +431,9 @@ export function ConversationView({
             lastLineRef.current = delta.last_line;
             latestMessageIdRef.current =
               delta.messages[delta.messages.length - 1]?.id || latestMessageIdRef.current;
+            // Messages that came in since the last visit go below the saved copy: follow them
+            // down, or the chat opens scrolled up by that much.
+            if (isAtBottomRef.current) scrollToBottom();
           }
           setSync(null);
         } catch {
@@ -839,6 +845,25 @@ export function ConversationView({
         ]
       : messages;
 
+  const hasRows = shown.length > 0;
+  // Stay at the newest message while the list grows or shrinks under the reader: code blocks,
+  // images and late layout change the height after the first scroll to the bottom, and the
+  // keyboard shrinks the list. Only while the reader is at the bottom (not scrolled up).
+  const listContentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    const content = listContentRef.current;
+    if (!container || !content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (isAtBottomRef.current && !historyLoadingRef.current) {
+        container.scrollTop = container.scrollHeight;
+      }
+    });
+    observer.observe(content);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [loading, hasRows]);
+
   // Auto-scroll to bottom after initial load
   useEffect(() => {
     if (!loading && messages.length > 0) {
@@ -1023,7 +1048,9 @@ export function ConversationView({
             </p>
           </div>
         ) : (
-          <MessageList messages={shown} loading={false} />
+          <div ref={listContentRef}>
+            <MessageList messages={shown} loading={false} />
+          </div>
         )}
       </div>
 

@@ -932,10 +932,10 @@ export function MessageList({ messages, loading }: MessageListProps) {
                     {formatModelName(msg.model)}
                   </span>
                 )}
-                {msg.usage && (
-                  <span
-                    className={`text-[10px] text-gray-500 font-mono items-center gap-1 ${LEAN ? "hidden sm:inline-flex" : "inline-flex"}`}
-                  >
+                {/* Token counts, also on phones; left out when both are 0 (Code Mode's inner
+                    tool calls are logged as <synthetic> rows with no tokens). */}
+                {msg.usage && (msg.usage.input_tokens > 0 || msg.usage.output_tokens > 0) && (
+                  <span className="text-[10px] text-gray-500 font-mono items-center gap-1 inline-flex">
                     <span className="text-emerald-300/70">↓ {fmt(msg.usage.input_tokens)}</span>
                     <span className="text-gray-700">·</span>
                     <span className="text-orange-300/70">↑ {fmt(msg.usage.output_tokens)}</span>
