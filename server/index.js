@@ -543,6 +543,11 @@ function startBackgroundServices() {
     console.warn("starting-task watch failed to start:", err.message);
   }
   try {
+    require("./lib/auto-trust").watch();
+  } catch (err) {
+    console.warn("auto-trust watch failed to start:", err.message);
+  }
+  try {
     const { startCcWatcher } = require("./lib/cc-watcher");
     startCcWatcher({ broadcast });
   } catch (err) {
