@@ -11,6 +11,7 @@ import type { TranscriptMessage } from "../../../lib/types";
 vi.mock("../../../lib/lean", () => ({ LEAN: true }));
 
 import { MessageList } from "../MessageList";
+import { fmt } from "../../../lib/format";
 
 function agent(partial: Partial<TranscriptMessage>): TranscriptMessage {
   return {
@@ -30,7 +31,12 @@ describe("MessageList — lean continued rows", () => {
         content: [{ type: "text", text: "First message" }],
       }),
       agent({
-        usage: { input_tokens: 182000, output_tokens: 1200 },
+        usage: {
+          input_tokens: 2,
+          output_tokens: 1200,
+          cache_read_input_tokens: 180000,
+          cache_creation_input_tokens: 2000,
+        },
         content: [{ type: "text", text: "Second message" }],
       }),
       agent({
@@ -59,7 +65,8 @@ describe("MessageList — lean continued rows", () => {
     expect(screen.getAllByText("Assistant")).toHaveLength(1);
     // Later message: its time and token counts.
     expect(second.textContent).toMatch(/\d\d:\d\d/);
-    expect(within(second).getByText(/^↓/)).toBeInTheDocument();
+    // ↓ counts the cached input too: 2 + 180,000 + 2,000.
+    expect(within(second).getByText(/^↓/).textContent).toBe(`↓ ${fmt(182002)}`);
     expect(within(second).getByText(/^↑/)).toBeInTheDocument();
     expect(within(third).getByText(/^↑/)).toBeInTheDocument();
     // A row with no tokens keeps its time, without zero counts.

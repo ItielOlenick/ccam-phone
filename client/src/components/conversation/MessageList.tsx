@@ -844,8 +844,15 @@ export function MessageList({ messages, loading }: MessageListProps) {
         // Lean: a run of rows from one sender shows the name once, like a chat app.
         const continued = LEAN && !msg.pending && shownSender === sender;
         shownSender = sender;
-        const hasTokens =
-          !!msg.usage && (msg.usage.input_tokens > 0 || msg.usage.output_tokens > 0);
+        // ↓ is everything the model read for this row: new input plus what came from the
+        // prompt cache (read or written). input_tokens alone is only the uncached tail, a few
+        // tokens on almost every turn (user, 12/05).
+        const inputTotal = msg.usage
+          ? msg.usage.input_tokens +
+            (msg.usage.cache_read_input_tokens ?? 0) +
+            (msg.usage.cache_creation_input_tokens ?? 0)
+          : 0;
+        const hasTokens = !!msg.usage && (inputTotal > 0 || msg.usage.output_tokens > 0);
 
         // Lean: the user's own messages are right-hand bubbles, so it's clear where each one
         // starts and stops between the agent's full-width replies (user, 12/01).
@@ -933,7 +940,7 @@ export function MessageList({ messages, loading }: MessageListProps) {
                     tool calls are logged as <synthetic> rows with no tokens). */}
                 {hasTokens && msg.usage && (
                   <span className="text-[10px] text-gray-500 font-mono items-center gap-1 inline-flex">
-                    <span className="text-emerald-300/70">↓ {fmt(msg.usage.input_tokens)}</span>
+                    <span className="text-emerald-300/70">↓ {fmt(inputTotal)}</span>
                     <span className="text-gray-700">·</span>
                     <span className="text-orange-300/70">↑ {fmt(msg.usage.output_tokens)}</span>
                   </span>
