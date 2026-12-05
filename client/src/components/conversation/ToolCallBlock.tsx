@@ -259,7 +259,7 @@ function buildSummary(toolUse: TranscriptContent): string | null {
  */
 function describeCall(toolUse: TranscriptContent, summary: string | null): string | null {
   const input = toolUse.input;
-  if (!input || typeof input !== "object" || "_truncated" in input) return null;
+  if (!input || typeof input !== "object") return null;
   const text = (input as Record<string, unknown>).description;
   if (typeof text !== "string" || !text.trim() || text === summary) return null;
   return text.trim();

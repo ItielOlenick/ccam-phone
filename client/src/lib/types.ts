@@ -3052,8 +3052,9 @@ export interface TranscriptContent {
    *  call (both halves share the same `id`). */
   id?: string;
   /** Present for "tool_use" blocks: the tool call's arguments, or a
-   *  `{ _truncated }` placeholder when the original input was too large to keep. */
-  input?: Record<string, unknown> | { _truncated: string };
+   *  `{ _truncated, description? }` placeholder when the original input was too large to keep
+   *  (the call's description is kept so the chat can still show it). */
+  input?: Record<string, unknown> | { _truncated: string; description?: string };
   /** Present for "tool_result" blocks: the stringified tool output. */
   output?: string;
   /** Present for "tool_result" blocks: whether the tool call errored. */

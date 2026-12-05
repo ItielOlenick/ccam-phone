@@ -331,6 +331,15 @@ describe("MessageList — sender attribution", () => {
             input: { code: "await file('a.md').text()", description: "Read the handoff file" },
           },
           { type: "tool_use", id: "t3", name: "Read", input: { file_path: "/tmp/a.md" } },
+          {
+            type: "tool_use",
+            id: "t4",
+            name: "Bash",
+            input: {
+              _truncated: '{"command":"cat <<EOF…[truncated]',
+              description: "Write the big file",
+            },
+          },
         ],
       }),
     ];
@@ -338,7 +347,9 @@ describe("MessageList — sender attribution", () => {
 
     expect(screen.getByText("Build the client")).toBeInTheDocument();
     expect(screen.getByText("Read the handoff file")).toBeInTheDocument();
-    expect(container.querySelectorAll('[data-tool-description="true"]')).toHaveLength(2);
+    // An input too large to keep still shows its description.
+    expect(screen.getByText("Write the big file")).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-tool-description="true"]')).toHaveLength(3);
     // Folded: the command shows only in the one-line header, not as a code pane.
     expect(screen.queryByText("Command")).not.toBeInTheDocument();
 

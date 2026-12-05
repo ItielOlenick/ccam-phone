@@ -532,6 +532,33 @@ describe("GET /:id/transcript — progress updates and tool-heavy pages", () => 
     ]);
   });
 
+  it("keeps a tool call's description when its input is too large to keep", async () => {
+    const cwd = "/tmp/cam-big-input";
+    const sid = "d1d11111-2222-3333-4444-555566667777";
+    writeTranscript(cwd, sid, [
+      { type: "user", message: { role: "user", content: "go" } },
+      asst([
+        {
+          type: "tool_use",
+          id: "big",
+          name: "Bash",
+          input: { command: "x".repeat(20000), description: "Patch the long file" },
+        },
+        { type: "tool_use", id: "big2", name: "Read", input: { file_path: "y".repeat(20000) } },
+      ]),
+    ]);
+    await req("POST", "/api/sessions", { id: sid, cwd });
+    const res = await req("GET", `/api/sessions/${sid}/transcript?limit=200`);
+    const [withDesc, without] = res.body.messages
+      .flatMap((m) => m.content)
+      .filter((c) => c.type === "tool_use")
+      .map((c) => c.input);
+    assert.equal(withDesc.description, "Patch the long file");
+    assert.ok(withDesc._truncated.endsWith("[truncated]"));
+    assert.ok(!("description" in without));
+    assert.ok(without._truncated);
+  });
+
   it("does not count tool-only rows toward the page size, in every paging mode", async () => {
     const cwd = "/tmp/cam-tool-heavy";
     const sid = "e0e01111-2222-3333-4444-555566667777";

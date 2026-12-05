@@ -2077,7 +2077,10 @@ function truncateObj(obj, maxLen) {
   if (!obj) return obj;
   const json = JSON.stringify(obj);
   if (json.length <= maxLen) return obj;
-  return { _truncated: truncate(json, maxLen) };
+  const kept = { _truncated: truncate(json, maxLen) };
+  // The agent's one-line description of the call survives, so the chat can still show it.
+  if (typeof obj.description === "string") kept.description = truncate(obj.description, 300);
+  return kept;
 }
 
 module.exports = router;
