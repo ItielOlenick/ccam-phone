@@ -4,14 +4,15 @@
  * tool calls included, keep the header line with their time and token counts, without the name.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { act, render, screen, within } from "@testing-library/react";
 import type { TranscriptMessage } from "../../../lib/types";
 
 vi.mock("../../../lib/lean", () => ({ LEAN: true }));
 
 import { MessageList } from "../MessageList";
 import { fmt } from "../../../lib/format";
+import { setShowTokens } from "../../../lib/chatPrefs";
 
 function agent(partial: Partial<TranscriptMessage>): TranscriptMessage {
   return {
@@ -24,6 +25,9 @@ function agent(partial: Partial<TranscriptMessage>): TranscriptMessage {
 }
 
 describe("MessageList — lean continued rows", () => {
+  beforeEach(() => setShowTokens(true));
+  afterEach(() => localStorage.clear());
+
   it("keeps time and tokens on every later agent row, tool calls included", () => {
     const messages: TranscriptMessage[] = [
       agent({
@@ -65,12 +69,38 @@ describe("MessageList — lean continued rows", () => {
     expect(screen.getAllByText("Assistant")).toHaveLength(1);
     // Later message: its time and token counts.
     expect(second.textContent).toMatch(/\d\d:\d\d/);
-    // ↓ counts the cached input too: 2 + 180,000 + 2,000.
-    expect(within(second).getByText(/^↓/).textContent).toBe(`↓ ${fmt(182002)}`);
+    // Input, cache read, cache written and output each on their own.
+    expect(within(second).getByText(/^↓/).textContent).toBe("↓ 2");
+    expect(within(second).getByText(/^cache/).textContent).toBe(`cache ${fmt(180000)}`);
+    expect(within(second).getByText(/^\+/).textContent).toBe(`+${fmt(2000)}`);
     expect(within(second).getByText(/^↑/)).toBeInTheDocument();
     expect(within(third).getByText(/^↑/)).toBeInTheDocument();
     // A row with no tokens keeps its time, without zero counts.
     expect(fourth.textContent).toMatch(/\d\d:\d\d/);
     expect(within(fourth).queryByText(/^↓/)).toBeNull();
+  });
+
+  it("hides every token count while the switch is off, keeping the time", () => {
+    localStorage.clear();
+    const messages: TranscriptMessage[] = [
+      agent({
+        usage: { input_tokens: 5, output_tokens: 10 },
+        content: [{ type: "text", text: "First" }],
+      }),
+      agent({
+        usage: { input_tokens: 2, output_tokens: 7, cache_read_input_tokens: 9000 },
+        content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }],
+      }),
+    ];
+    render(<MessageList messages={messages} loading={false} />);
+    expect(screen.queryByText(/^↓/)).toBeNull();
+    expect(screen.queryByText(/^cache/)).toBeNull();
+    expect(screen.queryByText(/^↑/)).toBeNull();
+    for (const h of screen.getAllByTestId("message-header")) {
+      expect(h.textContent).toMatch(/\d\d:\d\d/);
+    }
+    // Turning it on shows them in place, without a reload.
+    act(() => setShowTokens(true));
+    expect(screen.getAllByText(/^↓/)).toHaveLength(2);
   });
 });

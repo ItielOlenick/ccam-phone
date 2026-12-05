@@ -263,6 +263,7 @@ import {
 import { Link, useParams, useNavigate } from "react-router";
 import { SessionReply } from "../components/SessionReply";
 import { LEAN } from "../lib/lean";
+import { setShowTokens, useShowTokens } from "../lib/chatPrefs";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
@@ -380,6 +381,22 @@ const TAB_SIZE = LEAN ? "px-3 py-2 text-[13px]" : "px-4 py-2.5 text-sm";
  * Model, id, start time, cost, folder, refresh and (on the chat page) the tabs sit in a panel the
  * expand button opens.
  */
+/** Phone chat: shows or hides token counts on every row, on this device (user, 12/05). */
+function TokensSwitch() {
+  const on = useShowTokens();
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      onClick={() => setShowTokens(!on)}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 ${on ? "border-emerald-400/40 text-emerald-200" : "border-border text-gray-400"}`}
+    >
+      Token counts: {on ? "on" : "off"}
+    </button>
+  );
+}
+
 function LeanSessionHeader({
   session,
   cost,
@@ -515,6 +532,7 @@ function LeanSessionHeader({
             >
               <RefreshCw className="h-3.5 w-3.5" /> Refresh
             </button>
+            <TokensSwitch />
           </div>
           {tabs}
         </div>

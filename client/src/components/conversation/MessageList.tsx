@@ -278,6 +278,7 @@ import { ToolCallBlock } from "./ToolCallBlock";
 import { MarkdownContent } from "./MarkdownContent";
 import { ListenButton } from "../Speech";
 import { LEAN } from "../../lib/lean";
+import { useShowTokens } from "../../lib/chatPrefs";
 import { retrySend, takeBack } from "../../lib/outbox";
 import { fmt, formatModelName } from "../../lib/format";
 import { parseTuiSegments, stripAnsi, hasTuiTags, type TuiSegment } from "./tuiSegments";
@@ -751,6 +752,10 @@ function CollapsibleBlock({
  */
 export function MessageList({ messages, loading }: MessageListProps) {
   const [expandedThinking, setExpandedThinking] = useState<Set<number>>(() => new Set());
+  // Phone layout: token counts only when turned on in the chat's details panel (user, 12/05);
+  // the time always shows. The desktop layout has no switch and always shows them.
+  const tokensPref = useShowTokens();
+  const showTokens = !LEAN || tokensPref;
 
   if (loading) {
     return (
@@ -844,14 +849,11 @@ export function MessageList({ messages, loading }: MessageListProps) {
         // Lean: a run of rows from one sender shows the name once, like a chat app.
         const continued = LEAN && !msg.pending && shownSender === sender;
         shownSender = sender;
-        // ↓ is everything the model read for this row: new input plus what came from the
-        // prompt cache (read or written). input_tokens alone is only the uncached tail, a few
-        // tokens on almost every turn (user, 12/05).
-        const inputTotal = msg.usage
-          ? msg.usage.input_tokens +
-            (msg.usage.cache_read_input_tokens ?? 0) +
-            (msg.usage.cache_creation_input_tokens ?? 0)
-          : 0;
+        // Token counts kept apart, like other harnesses (user, 12/05): ↓ new input, cache read,
+        // cache written (+), ↑ output.
+        const cacheRead = msg.usage?.cache_read_input_tokens ?? 0;
+        const cacheWrite = msg.usage?.cache_creation_input_tokens ?? 0;
+        const inputTotal = msg.usage ? msg.usage.input_tokens + cacheRead + cacheWrite : 0;
         const hasTokens = !!msg.usage && (inputTotal > 0 || msg.usage.output_tokens > 0);
 
         // Lean: the user's own messages are right-hand bubbles, so it's clear where each one
@@ -938,9 +940,27 @@ export function MessageList({ messages, loading }: MessageListProps) {
                 )}
                 {/* Token counts, also on phones; left out when both are 0 (Code Mode's inner
                     tool calls are logged as <synthetic> rows with no tokens). */}
-                {hasTokens && msg.usage && (
+                {showTokens && hasTokens && msg.usage && (
                   <span className="text-[10px] text-gray-500 font-mono items-center gap-1 inline-flex">
-                    <span className="text-emerald-300/70">↓ {fmt(inputTotal)}</span>
+                    <span className="text-emerald-300/70" title="New input tokens">
+                      ↓ {fmt(msg.usage.input_tokens)}
+                    </span>
+                    {cacheRead > 0 && (
+                      <>
+                        <span className="text-gray-700">·</span>
+                        <span className="text-sky-300/70" title="Read from the prompt cache">
+                          cache {fmt(cacheRead)}
+                        </span>
+                      </>
+                    )}
+                    {cacheWrite > 0 && (
+                      <>
+                        <span className="text-gray-700">·</span>
+                        <span className="text-violet-300/70" title="Written to the prompt cache">
+                          +{fmt(cacheWrite)}
+                        </span>
+                      </>
+                    )}
                     <span className="text-gray-700">·</span>
                     <span className="text-orange-300/70">↑ {fmt(msg.usage.output_tokens)}</span>
                   </span>
