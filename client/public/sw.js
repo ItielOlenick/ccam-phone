@@ -133,7 +133,17 @@ self.addEventListener("push", (event) => {
     ? event.data.json()
     : { title: "Agent Monitor", body: "New notification" };
   const { title, ...options } = data;
-  event.waitUntil(self.registration.showNotification(title, { silent: false, ...options }));
+  // Pushes about a chat (they carry data.url) are skipped while the app is open on screen: the
+  // Board and the chat already show it. Pushes without a link (the bell's test push) always show.
+  const aboutChat = !!(options.data && options.data.url);
+  event.waitUntil(
+    clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((list) => {
+        if (aboutChat && list.some((c) => c.visibilityState === "visible")) return;
+        return self.registration.showNotification(title, { silent: false, ...options });
+      })
+  );
 });
 
 self.addEventListener("notificationclick", (event) => {
