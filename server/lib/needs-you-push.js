@@ -10,7 +10,8 @@
  * again, and the turn that ends with nothing left running is the one pushed. One push per session
  * per 15 s at most; a push inside that window is sent when it ends, if the session still waits,
  * instead of being dropped. Each push carries the session page URL and replaces the previous push
- * for the same session (tag).
+ * for the same session (tag). Headless runs (`claude -p`, transcript entrypoint "sdk-cli", such as a
+ * scheduled script) are never pushed: nobody is waiting on them, and each run is its own session.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -80,8 +81,47 @@ function stillRunning(sessionId) {
 }
 let reader = null;
 
+/** sessionId -> true when its transcript says it is a headless `claude -p` run. */
+const headlessCache = new Map();
+
+/** Does the transcript's first rows name the headless entrypoint ("sdk-cli")? */
+function readHeadless(s) {
+  let file = s.transcript_path;
+  if (!file) {
+    try {
+      file = deps.getSession(s.id)?.transcript_path;
+    } catch {
+      /* ignore */
+    }
+  }
+  if (!file) return false;
+  const fs = require("node:fs");
+  let fd;
+  try {
+    fd = fs.openSync(file, "r");
+    const buf = Buffer.alloc(64 * 1024);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    const m = /"entrypoint":"([^"]+)"/.exec(buf.toString("utf8", 0, n));
+    return m ? m[1] === "sdk-cli" : false;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function isHeadless(s) {
+  if (deps.isHeadless) return deps.isHeadless(s);
+  if (headlessCache.has(s.id)) return headlessCache.get(s.id);
+  const yes = readHeadless(s);
+  // A transcript not written yet reads as "no": only a yes is kept, so it is read again later.
+  if (yes) headlessCache.set(s.id, true);
+  return yes;
+}
+
 /** Is this still worth a push now? A finished turn only when nothing is left running. */
 function wanted(s, kind) {
+  if (isHeadless(s)) return false;
   if (kind === "question") return true;
   if (s.status !== "active" || s.awaiting_reason !== kind) return false;
   return kind !== "stop" || stillRunning(s.id).length === 0;
@@ -147,6 +187,7 @@ function _setDeps(over) {
   deps = { ...deps, ...over };
   lastReason = new Map();
   lastPushAt.clear();
+  headlessCache.clear();
   for (const h of held.values()) clearTimeout(h.timer);
   held.clear();
 }

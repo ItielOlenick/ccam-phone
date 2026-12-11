@@ -22,7 +22,12 @@ import { START_KEYS } from "../components/SessionReply";
 import { PickChips } from "../components/PickChips";
 import { ModelPicker } from "../components/ModelPicker";
 import { codeModeAllowed } from "../lib/claudeModels";
-import { AttachButton, AttachmentChips, useAttachments } from "../components/Attachments";
+import {
+  AttachButton,
+  AttachmentChips,
+  useAttachTextBox,
+  useAttachments,
+} from "../components/Attachments";
 import type { CwdSuggestion } from "../lib/api";
 import { useDraft } from "../lib/drafts";
 
@@ -101,7 +106,9 @@ export function NewTask() {
   const [folders, setFolders] = useState<CwdSuggestion[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const att = useAttachments();
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  // Attached files put a tag at the cursor ("[image 1]"), as in a chat; starting puts the path there.
+  const att = useAttachments(useAttachTextBox(prompt, setPrompt, promptRef));
   /** A window whose agent has not begun or is not recorded yet (see StartingTasks). */
   const [params, setParams] = useSearchParams();
   const pending = params.get("starting");
@@ -327,6 +334,7 @@ export function NewTask() {
       })()}
 
       <textarea
+        ref={promptRef}
         value={prompt}
         onChange={(e) => setPrompt(e.target.value)}
         onKeyDown={(e) => {

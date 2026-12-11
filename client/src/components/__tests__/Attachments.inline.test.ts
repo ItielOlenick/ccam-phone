@@ -11,7 +11,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const upload = vi.fn();
 vi.mock("../../lib/api", () => ({ api: { terminal: { upload: (f: File) => upload(f) } } }));
 
-import { useAttachments, type AttachTextBox } from "../Attachments";
+import { useAttachTextBox, useAttachments, type AttachTextBox } from "../Attachments";
 
 let text = "";
 const box: AttachTextBox = {
@@ -71,4 +71,24 @@ it("without a text box keeps listing files at the end", async () => {
   const { result } = renderHook(() => useAttachments());
   await act(() => result.current.add([png()]));
   expect(result.current.withPaths("hi")).toBe("hi\n\nAttached (open with Read):\n/up/1.png");
+});
+
+it("useAttachTextBox puts the tag at the cursor of a real box and takes it out", async () => {
+  const el = document.createElement("textarea");
+  document.body.appendChild(el);
+  let value = "fix this please";
+  el.value = value;
+  el.setSelectionRange(8, 8); // after "fix this"
+  const set = (v: string) => {
+    value = v;
+    el.value = v;
+  };
+  const ref = { current: el };
+  const { result, rerender } = renderHook(() => useAttachTextBox(value, set, ref));
+  act(() => result.current.insert("[image 1]"));
+  expect(value).toBe("fix this [image 1] please");
+  rerender();
+  act(() => result.current.remove("[image 1]"));
+  expect(value).toBe("fix this please");
+  el.remove();
 });

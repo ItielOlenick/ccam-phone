@@ -10,8 +10,8 @@
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
-import { useRef, useState } from "react";
-import type { ClipboardEvent } from "react";
+import { useMemo, useRef, useState } from "react";
+import type { ClipboardEvent, RefObject } from "react";
 import { Loader2, Paperclip, X } from "lucide-react";
 import { api } from "../lib/api";
 
@@ -46,6 +46,55 @@ function tagFor(file: File, taken: Set<string>): string {
     tag = pasted ? `[${base.replace(/ \d+$/, "")} ${n}]` : `[${base} ${n}]`;
   }
   return tag;
+}
+
+/**
+ * Hooks a text box up to attachments: a tag goes in at the cursor (or at the end when the box
+ * has no usable cursor), and comes out again when its file is removed. Text and setter are read
+ * through refs, because several tags can go in before a re-render.
+ */
+export function useAttachTextBox(
+  text: string,
+  setText: (value: string) => void,
+  textRef: RefObject<HTMLTextAreaElement | null>
+): AttachTextBox {
+  const textNow = useRef(text);
+  textNow.current = text;
+  const setNow = useRef(setText);
+  setNow.current = setText;
+  return useMemo<AttachTextBox>(
+    () => ({
+      insert: (tag) => {
+        const cur = textNow.current;
+        const el = textRef.current;
+        // The box keeps its cursor while the paperclip has focus; else the tag goes at the end.
+        const usable = el && el.value === cur;
+        const start = usable ? el.selectionStart : cur.length;
+        const end = usable ? el.selectionEnd : cur.length;
+        const before = cur.slice(0, start);
+        const after = cur.slice(end);
+        const lead = before && !/\s$/.test(before) ? " " : "";
+        const head = `${before}${lead}${tag} `;
+        const next = head + after.replace(/^ /, "");
+        textNow.current = next;
+        setNow.current(next);
+        requestAnimationFrame(() => {
+          const box = textRef.current;
+          if (!box) return;
+          box.focus();
+          box.setSelectionRange(head.length, head.length);
+        });
+      },
+      remove: (tag) => {
+        const cur = textNow.current;
+        if (!cur.includes(tag)) return;
+        const next = cur.split(`${tag} `).join("").split(tag).join("");
+        textNow.current = next;
+        setNow.current(next);
+      },
+    }),
+    [textRef]
+  );
 }
 
 /** State and handlers for a message's attachments. */

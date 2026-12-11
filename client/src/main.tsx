@@ -175,6 +175,7 @@ import { resumeOutbox } from "./lib/outbox";
 import { warmOfflineCache } from "./lib/offlineCache";
 import "./i18n";
 import "./index.css";
+import { clearNotificationsOnOpen } from "./lib/clearNotifications";
 
 // Pairing link: opening `/#token=<dashboard token>` once saves the token in this
 // browser (where lib/api.ts reads it) and strips it from the address bar. The
@@ -206,6 +207,7 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker
     .register("/sw.js")
     .then((reg) => {
+      clearNotificationsOnOpen();
       // Poke the registration so a freshly-built SW activates promptly
       // instead of waiting for the browser's lazy update check.
       reg.update().catch(() => {});

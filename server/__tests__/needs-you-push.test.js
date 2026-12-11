@@ -47,6 +47,25 @@ describe("needs-you push", () => {
     mock.timers.tick(ms);
   };
 
+  it("never pushes a headless claude -p run (transcript entrypoint sdk-cli)", () => {
+    const fs = require("node:fs");
+    const os = require("node:os");
+    const path = require("node:path");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nyp-"));
+    const headless = path.join(dir, "h.jsonl");
+    const chat = path.join(dir, "c.jsonl");
+    fs.writeFileSync(headless, '{"type":"user","entrypoint":"sdk-cli","sessionId":"h"}\n');
+    fs.writeFileSync(chat, '{"type":"user","entrypoint":"cli","sessionId":"c"}\n');
+    try {
+      update({ id: "h", awaiting_reason: "stop", transcript_path: headless });
+      push.notifyQuestion("h");
+      update({ id: "c", awaiting_reason: "stop", transcript_path: chat });
+      assert.deepEqual(sent, ["Finished its turn. Your move."]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("does not push a finished turn while background work runs", () => {
     running = ["a subagent"];
     update({ awaiting_reason: "stop" });
