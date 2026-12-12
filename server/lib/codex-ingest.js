@@ -24,6 +24,11 @@ const { updatePlanArgumentIndexes } = require("./codex-plan-call");
 
 const MAX_EVENT_SUMMARY = 500;
 const { codexTokenDelta, CONTEXT_SHORT_LIMIT } = require("./codex-token-accounting");
+const {
+  isSubagentRollout,
+  isSubagentMeta,
+  rolloutFile: codexRolloutFile,
+} = require("./codex-live");
 const EVENT_TYPES = new Set([
   "user_message",
   "task_started",
@@ -670,6 +675,9 @@ function refreshCodexSessionTitles() {
 function createCodexSession(meta, transcriptPath, options = {}) {
   const sessionId = meta?.id || sessionIdFromPath(transcriptPath);
   if (!sessionId) return null;
+  // A sub-agent's thread is part of its parent's session, as Claude's sub-agents are.
+  const rollout = transcriptPath || codexRolloutFile(sessionId);
+  if (isSubagentMeta(meta) || (rollout && isSubagentRollout(rollout))) return null;
   let session = stmts.getSession.get(sessionId);
   if (session) return session;
 
@@ -733,8 +741,15 @@ function createCodexSession(meta, transcriptPath, options = {}) {
 function readRecentCodexThreads(stateDb, minCreatedAt) {
   const bounded = Number.isFinite(minCreatedAt);
   const params = bounded ? [minCreatedAt] : [];
+  // `source` names a sub-agent's parent (multi-agent Codex); older state files may lack it.
+  let source = "";
+  try {
+    if (stateDb.pragma("table_info(threads)").some((c) => c.name === "source")) source = ", source";
+  } catch {
+    /* read without it */
+  }
   const query = (hint = "") =>
-    `SELECT id, rollout_path, created_at, cwd, model, model_provider, cli_version
+    `SELECT id, rollout_path, created_at, cwd, model, model_provider, cli_version${source}
      FROM threads${hint}
      WHERE archived = 0 ${bounded ? "AND created_at >= ?" : ""}
      ORDER BY created_at DESC
@@ -777,6 +792,8 @@ function syncCodexStateSessions(options = {}) {
       const createdAtMs = Number(thread.created_at) * 1_000;
       if (!thread.id || !Number.isFinite(createdAtMs) || now - createdAtMs > maxAgeMs) continue;
       if (stmts.getSession.get(thread.id)) continue;
+      // A sub-agent thread is part of its parent's session.
+      if (typeof thread.source === "string" && /"subagent"/.test(thread.source)) continue;
 
       const transcriptPath =
         typeof thread.rollout_path === "string" && fs.existsSync(thread.rollout_path)
@@ -1112,6 +1129,9 @@ function ingestCodexToolEvents(transcriptPath, options = {}) {
  * one call — including rollouts too large to decode as a single string.
  */
 function ingestCodexTranscript(transcriptPath, options = {}) {
+  // A Codex sub-agent's rollout is not a session of its own (see createCodexSession); skip it
+  // before reading it, so a multi-megabyte sub-agent log is not re-read on every scan.
+  if (isSubagentRollout(transcriptPath)) return { changed: false, events: [] };
   // The secondary tool cursor must be checked before primary ingestion can
   // change tokens, and when tool ingestion is called directly.
   assertCodexImportIdentity(stmts.getCodexToolIngestState.get(transcriptPath)?.session_id, options);
@@ -1744,6 +1764,10 @@ function reconcileCodexSessionLiveness({
       didChange = setCodexWaiting(session.id, "stop");
     } else if (latest?.event_type === "codex_turn_aborted") {
       didChange = setCodexWaiting(session.id, "interrupted");
+    } else if (session.awaiting_reason === "interrupted" && stillWorking(session.id)) {
+      // "interrupted" here was the idle guess below, and it was wrong: the process is live and
+      // its rollout says the turn still runs (a parent waiting on its sub-agents writes nothing).
+      didChange = setCodexWorking(session.id);
     } else if (!session.awaiting_input_since && agent.status === "working") {
       let lastActivityMs = Date.parse(session.updated_at) || 0;
       if (session.transcript_path) {
@@ -1832,8 +1856,36 @@ function ingestCodexHook(transcriptPath, hookType, hookData) {
   );
 }
 
+/**
+ * Remove the sessions an older build made from Codex sub-agent rollouts (each looked like a chat
+ * of its own, beside its parent). Their rollouts stay on disk, and are skipped from now on.
+ * @returns {string[]} the ids removed
+ */
+function removeCodexSubagentSessions() {
+  const rows = db
+    .prepare(
+      "SELECT id, transcript_path FROM sessions WHERE provider = 'codex' AND transcript_path IS NOT NULL"
+    )
+    .all()
+    .filter((row) => isSubagentRollout(row.transcript_path));
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.id);
+  const marks = ids.map(() => "?").join(",");
+  const paths = rows.map((row) => row.transcript_path);
+  const pathMarks = paths.map(() => "?").join(",");
+  db.transaction(() => {
+    for (const table of ["events", "agents", "token_usage"])
+      db.prepare(`DELETE FROM ${table} WHERE session_id IN (${marks})`).run(...ids);
+    for (const table of ["codex_ingest_state", "codex_tool_ingest_state"])
+      db.prepare(`DELETE FROM ${table} WHERE transcript_path IN (${pathMarks})`).run(...paths);
+    db.prepare(`DELETE FROM sessions WHERE id IN (${marks})`).run(...ids);
+  })();
+  return ids;
+}
+
 module.exports = {
   CODEX_FOREIGN_SESSION,
+  removeCodexSubagentSessions,
   CONTEXT_SHORT_LIMIT,
   findCodexTranscripts,
   findCodexTranscriptsAsync,

@@ -375,3 +375,65 @@ describe("trusting folders for Codex", () => {
     }
   });
 });
+
+test("a sub-agent's rollout is known by its first line; a parent's or a half-written one is not", () => {
+  const dir = path.join(TMP, "subagent");
+  fs.mkdirSync(dir, { recursive: true });
+  const meta = (payload) => JSON.stringify({ type: "session_meta", payload }) + "\n";
+  const child = path.join(dir, "child.jsonl");
+  fs.writeFileSync(child, meta({ id: "c", thread_source: "subagent", parent_thread_id: "p" }));
+  const parent = path.join(dir, "parent.jsonl");
+  fs.writeFileSync(parent, meta({ id: "p", thread_source: "user", source: "cli" }));
+  const older = path.join(dir, "older.jsonl"); // marked only in source, as older builds did
+  fs.writeFileSync(older, meta({ id: "o", source: { subagent: { thread_spawn: {} } } }));
+  const half = path.join(dir, "half.jsonl");
+  fs.writeFileSync(half, '{"type":"session_meta","payload":{"thread_source":"sub');
+  assert.equal(live.isSubagentRollout(child), true);
+  assert.equal(live.isSubagentRollout(parent), false);
+  assert.equal(live.isSubagentRollout(older), true);
+  assert.equal(live.isSubagentRollout(half), false);
+  assert.equal(live.isSubagentRollout(path.join(dir, "missing.jsonl")), false);
+  // Once its first line is written, the half-written one is read again.
+  fs.writeFileSync(half, meta({ id: "h", thread_source: "subagent" }));
+  assert.equal(live.isSubagentRollout(half), true);
+});
+
+test("a Codex process holding its sub-agents' locks stands for its own thread", async (t) => {
+  if (process.platform !== "linux") return t.skip("reads /proc");
+  const home = process.env.DASHBOARD_CODEX_HOME;
+  const locks = path.join(home, "thread-writer-locks");
+  const days = path.join(home, "sessions", "2026", "12", "12");
+  fs.mkdirSync(locks, { recursive: true });
+  fs.mkdirSync(days, { recursive: true });
+  const parent = "01a268f1-d090-7a30-8d7a-d99c10b714c1";
+  const child = "01a2692e-fec0-70e2-8f44-57500e6702c1";
+  const meta = (id, extra) =>
+    JSON.stringify({ type: "session_meta", payload: { id, ...extra } }) + "\n";
+  fs.writeFileSync(
+    path.join(days, `rollout-2026-12-12T06-30-07-${parent}.jsonl`),
+    meta(parent, {})
+  );
+  fs.writeFileSync(
+    path.join(days, `rollout-2026-12-12T07-36-57-${child}.jsonl`),
+    meta(child, { thread_source: "subagent", parent_thread_id: parent })
+  );
+  // The parent's lock first, the sub-agent's later (newer), as Codex opens them.
+  const script = `process.title = "codex";
+const fs = require("fs");
+fs.openSync(${JSON.stringify(path.join(locks, `${parent}.lock`))}, "w");
+setTimeout(() => { fs.openSync(${JSON.stringify(path.join(locks, `${child}.lock`))}, "w"); console.log("ready"); }, 50);
+setInterval(() => {}, 1000);`;
+  const proc = require("node:child_process").spawn(process.execPath, ["-e", script], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  t.after(() => proc.kill());
+  await new Promise((resolve) => proc.stdout.once("data", resolve));
+  const before = process.env.CCAM_CODEX_LIVE;
+  delete process.env.CCAM_CODEX_LIVE;
+  try {
+    const mine = live.liveCodexProcesses().find((p) => p.pid === proc.pid);
+    assert.equal(mine?.sessionId, parent);
+  } finally {
+    process.env.CCAM_CODEX_LIVE = before;
+  }
+});

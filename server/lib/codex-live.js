@@ -95,7 +95,12 @@ function liveCodexProcesses() {
       continue;
     }
     if (comm !== "codex") continue;
-    const ids = locksOf(p, lockDir);
+    // One process holds a lock per thread: its own, and one per sub-agent it spawned. Those are
+    // part of its session, so they never stand for the process.
+    const ids = locksOf(p, lockDir).filter((id) => {
+      const file = rolloutFile(id);
+      return !file || !isSubagentRollout(file);
+    });
     if (ids.length === 0) continue;
     let sessionId = ids[0];
     if (ids.length > 1) {
@@ -394,6 +399,51 @@ function sessionMeta(id) {
   }
 }
 
+/** Sub-agent answers by rollout path (a rollout's first line never changes once written). */
+const subagentCache = new Map();
+
+/**
+ * True when a rollout belongs to a Codex sub-agent: a thread its parent spawned (multi-agent,
+ * 0.177+), marked `thread_source: "subagent"` with `parent_thread_id` in its session_meta. Such
+ * a thread is part of its parent's session, not a chat of its own.
+ * @param {string} file rollout path
+ */
+function isSubagentRollout(file) {
+  const key = path.resolve(String(file || ""));
+  if (subagentCache.has(key)) return subagentCache.get(key);
+  let fd;
+  try {
+    fd = fs.openSync(key, "r");
+    const buf = Buffer.alloc(256 * 1024);
+    const text = buf.toString("utf8", 0, fs.readSync(fd, buf, 0, buf.length, 0));
+    const end = text.indexOf("\n");
+    if (end < 0) return false; // first line not written yet: ask again later
+    let answer = false;
+    try {
+      const first = JSON.parse(text.slice(0, end));
+      answer = first.type === "session_meta" && isSubagentMeta(first.payload);
+    } catch {
+      /* not a rollout */
+    }
+    if (subagentCache.size > 5000) subagentCache.clear();
+    subagentCache.set(key, answer);
+    return answer;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/** True for the session_meta payload of a Codex sub-agent thread. */
+function isSubagentMeta(meta) {
+  return Boolean(
+    meta &&
+    (meta.thread_source === "subagent" ||
+      (meta.source && typeof meta.source === "object" && meta.source.subagent))
+  );
+}
+
 /** The folder a Codex session was started in, from its session_meta, or null. */
 function homeFolder(id) {
   const cwd = sessionMeta(id)?.cwd;
@@ -479,4 +529,6 @@ module.exports = {
   currentSettings,
   resumingProcess,
   rolloutHas,
+  isSubagentRollout,
+  isSubagentMeta,
 };

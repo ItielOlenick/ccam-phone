@@ -1024,8 +1024,16 @@ function startCodexSessionSync(broadcast) {
     reconcileCodexSessionLiveness,
     refreshCodexSessionTitles,
     syncCodexStateSessions,
+    removeCodexSubagentSessions,
   } = require("./lib/codex-ingest");
   const liveness = require("./lib/session-liveness");
+  // Sub-agent threads are part of their parent's session; drop rows an older build made of them.
+  try {
+    const removed = removeCodexSubagentSessions();
+    if (removed.length) console.log(`[codex] removed ${removed.length} sub-agent session(s)`);
+  } catch (err) {
+    console.warn("[codex] sub-agent cleanup failed:", err.message);
+  }
   const fingerprints = new Map();
   // The response-item tool-call backfill (ingestCodexToolEvents) keeps its own
   // byte cursor, so semantically it is safe to call every sweep — but its

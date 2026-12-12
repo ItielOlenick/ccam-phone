@@ -25,6 +25,7 @@ const {
   reconcileCodexSessionLiveness,
   refreshCodexSessionTitles,
   syncCodexStateSessions,
+  removeCodexSubagentSessions,
 } = require("../lib/codex-ingest");
 
 it("tool/token appends avoid full prompt history while later prompts still deduplicate and refresh cards", (t) => {
@@ -1276,4 +1277,149 @@ it("a blocking question waits on the person (Needs you) until it is answered, ac
   });
   ingestCodexTranscript(file);
   assert.equal(stmts.getSession.get(id).awaiting_input_since, null);
+});
+
+describe("Codex sub-agents (multi-agent threads) are part of their parent's session", () => {
+  const PARENT = "01a268f1-d090-7a30-8d7a-d99c10b71400";
+  const CHILD = "01a2692e-fec0-70e2-8f44-57500e670200";
+  const dir = path.join(process.env.DASHBOARD_CODEX_HOME, "sessions", "2026", "12", "12");
+  const file = (id) => path.join(dir, `rollout-2026-12-12T07-36-57-${id}.jsonl`);
+  const write = (id, meta) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      file(id),
+      [
+        record("session_meta", { id, cwd: "/workspace/app", ...meta }),
+        record("event_msg", { type: "user_message", message: "Review the change" }),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n"
+    );
+  };
+  // As Codex 0.177 writes them: the source names the parent and the agent's nickname.
+  const childMeta = {
+    thread_source: "subagent",
+    parent_thread_id: PARENT,
+    source: {
+      subagent: { thread_spawn: { parent_thread_id: PARENT, depth: 1, agent_nickname: "Volta" } },
+    },
+  };
+  after(() => {
+    for (const id of [PARENT, CHILD]) {
+      db.prepare("DELETE FROM sessions WHERE id=?").run(id);
+      db.prepare("DELETE FROM codex_ingest_state WHERE transcript_path=?").run(file(id));
+      db.prepare("DELETE FROM codex_tool_ingest_state WHERE transcript_path=?").run(file(id));
+      fs.rmSync(file(id), { force: true });
+    }
+  });
+
+  it("a sub-agent's rollout makes no session; its parent's does", () => {
+    write(PARENT, { thread_source: "user", source: "cli" });
+    write(CHILD, childMeta);
+    ingestCodexTranscript(file(PARENT));
+    const skipped = ingestCodexTranscript(file(CHILD));
+    assert.equal(skipped.changed, false);
+    assert.ok(stmts.getSession.get(PARENT));
+    assert.equal(stmts.getSession.get(CHILD), undefined);
+  });
+
+  it("rows an older build made of sub-agents are removed; the parent stays", () => {
+    const OLD = "01a2692f-0d9b-74c0-b94f-2d0582a87300";
+    const made = path.join(dir, `rollout-2026-12-12T07-37-01-${OLD}.jsonl`);
+    const real = path.join(dir, `rollout-2026-12-12T07-37-01-${OLD}-sub.jsonl`);
+    fs.mkdirSync(dir, { recursive: true });
+    // Made as an ordinary session, then pointed at its real (sub-agent) rollout.
+    fs.writeFileSync(made, JSON.stringify(record("session_meta", { id: OLD, cwd: "/x" })) + "\n");
+    ingestCodexTranscript(made);
+    fs.writeFileSync(
+      real,
+      JSON.stringify(record("session_meta", { id: OLD, cwd: "/x", ...childMeta })) + "\n"
+    );
+    db.prepare("UPDATE sessions SET transcript_path=? WHERE id=?").run(real, OLD);
+    write(PARENT, { thread_source: "user", source: "cli" });
+    ingestCodexTranscript(file(PARENT));
+    assert.ok(stmts.getSession.get(OLD));
+    assert.deepEqual(removeCodexSubagentSessions(), [OLD]);
+    assert.equal(stmts.getSession.get(OLD), undefined);
+    assert.equal(stmts.getAgent.get(`codex:${OLD}`), undefined);
+    assert.ok(stmts.getSession.get(PARENT));
+    assert.deepEqual(removeCodexSubagentSessions(), []);
+    for (const f of [made, real]) fs.rmSync(f, { force: true });
+    db.prepare("DELETE FROM codex_ingest_state WHERE transcript_path=?").run(made);
+    db.prepare("DELETE FROM codex_tool_ingest_state WHERE transcript_path=?").run(made);
+  });
+
+  it("nor does its SessionStart hook, or its row in Codex's thread list", () => {
+    write(CHILD, childMeta);
+    const started = ingestCodexHook(null, "SessionStart", { session_id: CHILD, cwd: "/x" });
+    assert.notEqual(started.created, true);
+    assert.equal(stmts.getSession.get(CHILD), undefined);
+
+    // Codex's state file, with the source column of 0.177 (its rollout not written yet).
+    fs.rmSync(file(CHILD), { force: true });
+    writeLiveThread({
+      id: CHILD,
+      rollout_path: file(CHILD),
+      created_at: Math.floor(Date.now() / 1000),
+      cwd: "/x",
+      model: null,
+      model_provider: null,
+      cli_version: null,
+      archived: 0,
+    });
+    const state = new Database(path.join(process.env.DASHBOARD_CODEX_HOME, "state_5.sqlite"));
+    if (!state.pragma("table_info(threads)").some((c) => c.name === "source"))
+      state.exec("ALTER TABLE threads ADD COLUMN source TEXT");
+    state
+      .prepare("UPDATE threads SET source=? WHERE id=?")
+      .run(JSON.stringify(childMeta.source), CHILD);
+    state.close();
+    syncCodexStateSessions();
+    assert.equal(stmts.getSession.get(CHILD), undefined);
+  });
+});
+
+it("a wrong 'interrupted' guess goes back to Working while the live process's turn still runs", async (t) => {
+  if (process.platform !== "linux") return t.skip("reads /proc");
+  const id = "01a268f1-d090-7a30-8d7a-d99c10b71477";
+  const dir = path.join(process.env.DASHBOARD_CODEX_HOME, "sessions", "2026", "12", "12");
+  const file = path.join(dir, `rollout-2026-12-12T06-30-07-${id}.jsonl`);
+  const lock = path.join(process.env.DASHBOARD_CODEX_HOME, "thread-writer-locks", `${id}.lock`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const lines = [
+    record("session_meta", { id, cwd: "/x", thread_source: "user" }),
+    record("event_msg", { type: "user_message", message: "Review the change" }),
+    record("event_msg", { type: "task_started" }),
+  ];
+  fs.writeFileSync(file, lines.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  ingestCodexTranscript(file);
+  // The parent waits on its sub-agents and writes nothing: the idle guess marks it interrupted.
+  const staleAt = new Date(Date.now() - 1_000);
+  db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run(staleAt.toISOString(), id);
+  fs.utimesSync(file, staleAt, staleAt);
+  reconcileCodexSessionLiveness({ workingIdleMs: 1 });
+  assert.equal(stmts.getSession.get(id).awaiting_reason, "interrupted");
+
+  // Its Codex process is running, and the turn has not ended: back to Working.
+  const proc = require("node:child_process").spawn(
+    process.execPath,
+    [
+      "-e",
+      `process.title = "codex"; require("fs").openSync(${JSON.stringify(lock)}, "w"); console.log("ready"); setInterval(() => {}, 1000);`,
+    ],
+    { stdio: ["ignore", "pipe", "ignore"] }
+  );
+  t.after(() => {
+    proc.kill();
+    db.prepare("DELETE FROM sessions WHERE id=?").run(id);
+    db.prepare("DELETE FROM codex_ingest_state WHERE transcript_path=?").run(file);
+    db.prepare("DELETE FROM codex_tool_ingest_state WHERE transcript_path=?").run(file);
+    fs.rmSync(file, { force: true });
+    fs.rmSync(lock, { force: true });
+  });
+  await new Promise((resolve) => proc.stdout.once("data", resolve));
+  reconcileCodexSessionLiveness({ workingIdleMs: 1 });
+  assert.equal(stmts.getSession.get(id).awaiting_reason, null);
+  assert.equal(stmts.getAgent.get(`codex:${id}`).status, "working");
 });
