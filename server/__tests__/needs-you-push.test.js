@@ -20,7 +20,7 @@ describe("needs-you push", () => {
   let sessions;
   let now;
 
-  const session = (over) => ({ id: "s1", name: "Baton", status: "active", ...over });
+  const session = (over) => ({ id: "s1", name: "Release", status: "active", ...over });
   const update = (over) => {
     const s = session(over);
     sessions.set(s.id, s);

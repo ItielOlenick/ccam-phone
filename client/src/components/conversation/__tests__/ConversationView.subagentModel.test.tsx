@@ -38,7 +38,7 @@ beforeEach(() => {
   mocks.transcripts.mockResolvedValue({
     transcripts: [
       { id: "main", name: "Main", type: "main", has_transcript: true },
-      { id: "w1", name: "baton M1", type: "subagent", has_transcript: true },
+      { id: "w1", name: "worker M1", type: "subagent", has_transcript: true },
     ],
   });
   mocks.transcript.mockImplementation((_id: string, q: { agent_id?: string }) =>

@@ -44,4 +44,17 @@ describe("MarkdownContent lists", () => {
     expect(container.querySelectorAll("li")).toHaveLength(2);
     expect(container.textContent).toContain("After the list.");
   });
+
+  it("renders a table nested in a numbered step as a table", () => {
+    const text =
+      "2. Build it.\n3. Compare the options:\n\n   | Option | Score |\n   |---|---|\n   | A | 34 |\n   | B | 38 |\n\n   B is better.\n4. Next.";
+    const { container } = render(<MarkdownContent text={text} />);
+    const ol = topLists(container)[0]!;
+    expect(ol.querySelectorAll(":scope > li")).toHaveLength(3);
+    const table = ol.querySelector(":scope > li table")!;
+    expect(table).not.toBeNull();
+    expect(table.querySelectorAll("tbody tr")).toHaveLength(2);
+    expect(ol.textContent).not.toContain("|---|");
+    expect(ol.textContent).toContain("B is better.");
+  });
 });

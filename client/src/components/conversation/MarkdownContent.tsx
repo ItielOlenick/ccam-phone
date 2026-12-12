@@ -231,7 +231,7 @@ function indentOf(line: string): number {
   const lead = line.match(/^[ \t]*/)![0];
   return lead.replace(/\t/g, "    ").length;
 }
-/** Block syntax (a list, fence, or quote) on any line, meaning an item needs a full render. */
+/** Block syntax (a list, fence, or quote) on any line, meaning an item needs a full render. Tables are checked separately by their divider row. */
 const NESTED_BLOCK_RE = /^\s*([-*+]\s|\d+\.\s|```|~~~|>)/m;
 /** Block quote line starting with `>`. */
 const QUOTE_RE = /^\s*>\s?(.*)$/;
@@ -589,12 +589,13 @@ function renderListItem(item: string, key: string): React.ReactNode {
     );
   }
   const nl = item.indexOf("\n");
-  if (nl !== -1 && NESTED_BLOCK_RE.test(item.slice(nl + 1))) {
+  const rest = nl === -1 ? "" : item.slice(nl + 1);
+  if (nl !== -1 && (NESTED_BLOCK_RE.test(rest) || rest.split("\n").some((l) => TABLE_DIVIDER_RE.test(l)))) {
     return (
       <>
         {renderInline(item.slice(0, nl), key)}
         <div className="mt-1">
-          <MarkdownContent text={item.slice(nl + 1)} dense />
+          <MarkdownContent text={rest} dense />
         </div>
       </>
     );
