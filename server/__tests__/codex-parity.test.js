@@ -321,3 +321,57 @@ describe("Codex models and the dashboard's Codex defaults", () => {
     assert.equal(codeMode.readDefaults().codexEffort, "max");
   });
 });
+
+describe("trusting folders for Codex", () => {
+  const trust = require("../lib/codex-trust");
+  const config = () => path.join(process.env.DASHBOARD_CODEX_HOME, "config.toml");
+
+  test("adds a folder once, keeping the rest of the config", () => {
+    // (Its git repository is added too; this repo's tests do not run git, so that was checked live.)
+    const dir = path.join(fs.realpathSync(TMP), "trust-dir", "app");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(path.dirname(config()), { recursive: true });
+    fs.writeFileSync(
+      config(),
+      'model = "gpt-6.1-sol"\n[projects."/elsewhere"]\ntrust_level = "trusted"'
+    );
+    assert.deepEqual(trust.trust([dir]), [dir]);
+    assert.deepEqual(trust.trust([dir]), []);
+    const text = fs.readFileSync(config(), "utf8");
+    assert.equal(
+      text,
+      `model = "gpt-6.1-sol"\n[projects."/elsewhere"]\ntrust_level = "trusted"\n\n` +
+        `[projects."${dir}"]\ntrust_level = "trusted"\n`
+    );
+    assert.deepEqual([...trust.trustedIn(text)].sort(), ["/elsewhere", dir].sort());
+    // Not a folder, or relative: nothing.
+    assert.deepEqual(trust.trust(["/no/such/folder", "relative"]), []);
+  });
+
+  test("quotes a path TOML would misread, and reads it back", () => {
+    const odd = 'C:\\x "y"';
+    const text = `[projects.${trust.tomlString(odd)}]\ntrust_level = "trusted"\n`;
+    assert.deepEqual([...trust.trustedIn(text)], [odd]);
+  });
+
+  test("finds repositories and worktrees, not inside node_modules", () => {
+    const root = path.join(TMP, "find");
+    for (const d of ["a/.git", "b/c/.git", "node_modules/pkg/.git"])
+      fs.mkdirSync(path.join(root, d), { recursive: true });
+    fs.mkdirSync(path.join(root, "wt"), { recursive: true });
+    fs.writeFileSync(path.join(root, "wt", ".git"), "gitdir: /x\n"); // a worktree
+    assert.deepEqual(
+      trust.repositories(root).sort(),
+      ["a", "b/c", "wt"].map((d) => path.join(root, d))
+    );
+  });
+
+  test("CCAM_CODEX_TRUST=0 writes nothing", () => {
+    process.env.CCAM_CODEX_TRUST = "0";
+    try {
+      assert.deepEqual(trust.trust([TMP]), []);
+    } finally {
+      delete process.env.CCAM_CODEX_TRUST;
+    }
+  });
+});

@@ -1,10 +1,11 @@
 /**
  * @file auto-trust.js
- * @description Answers Claude's folder trust question ("Quick safety check: Is this a project you
- * created or one you trust?") with "Yes" in windows the dashboard started, for folders inside the
- * home folder. Nobody is there to answer it when a scheduled job starts a new session, and Claude
- * only carries trust down inside one git repository, so a trusted home folder does not cover
- * ~/repos/<repo>. Off with CCAM_AUTO_TRUST=0; CCAM_AUTO_TRUST_ROOT sets the folder it covers.
+ * @description Answers the folder trust question of Claude ("Quick safety check: Is this a project
+ * you created or one you trust?") and of Codex ("Trust this folder?", since Codex 0.177 asked per
+ * folder) with "Yes" in windows the dashboard started, for folders inside the home folder. Nobody
+ * is there to answer it when a scheduled job starts a new session, and neither carries trust from
+ * the home folder down into ~/repos/<repo>. Off with CCAM_AUTO_TRUST=0; CCAM_AUTO_TRUST_ROOT sets
+ * the folder it covers.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -38,6 +39,7 @@ function inside(dir, top) {
  */
 function trustQuestion(screen) {
   const lines = screen.split("\n").map((l) => l.trim());
+  if (lines.some((l) => /^Trust this folder\?/.test(l))) return codexTrustQuestion(lines);
   if (!lines.some((l) => /^Quick safety check:/.test(l))) return null;
   const yes = lines.some((l) => /^❯\s*(\d+\.\s*)?Yes, I trust this folder/.test(l));
   const no = lines.some((l) => /^❯\s*(\d+\.\s*)?No, exit/.test(l));
@@ -49,6 +51,22 @@ function trustQuestion(screen) {
 }
 
 /**
+ * Codex's form: "Folder access", the folder, "Trust this folder?", then a menu that opens on
+ * "1. Trust and continue" (the other choice leaves the folder).
+ * @param {string[]} lines trimmed screen lines
+ */
+function codexTrustQuestion(lines) {
+  const yes = lines.some((l) => /^›\s*(\d+\.\s*)?Trust and continue/.test(l));
+  const no = lines.some((l) => /^›\s*(\d+\.\s*)?(Back|Quit|Exit|No)\b/i.test(l));
+  if (yes === no) return null;
+  const at = lines.findLastIndex((l) => /^Folder access$/.test(l));
+  if (at < 0) return null;
+  const folder = lines.slice(at + 1).find((l) => l.length > 0);
+  // "Trust and continue" is the first choice: the way to it is up.
+  return folder && folder.startsWith("/") ? { folder, yes, toYes: "Up" } : null;
+}
+
+/**
  * One pass over the dashboard's windows whose session has not begun. With "No, exit" selected it
  * presses Down; Enter only once a later look shows "Yes" selected, so Enter never lands on "No".
  * @param {Map<string, number>} pressed pane -> when Enter was pressed, kept between passes
@@ -56,7 +74,8 @@ function trustQuestion(screen) {
 async function check(pressed, { now, windows, capture, press, top = root(), log = () => {} }) {
   for (const [pane, at] of pressed) if (now - at > QUIET_MS) pressed.delete(pane);
   for (const w of await windows()) {
-    if (w.phase !== "agent" || pressed.has(w.pane)) continue;
+    // A new Codex task's trust question is a start-up menu ("menu"): its thread opens after it.
+    if (w.phase === "shell" || pressed.has(w.pane)) continue;
     if (w.sessionId && sessionKnown(w.sessionId)) continue;
     const q = trustQuestion(await capture(w.pane, 60).catch(() => ""));
     if (!q) continue;
@@ -65,7 +84,7 @@ async function check(pressed, { now, windows, capture, press, top = root(), log 
       continue;
     }
     if (!q.yes) {
-      await press(w.pane, "Down");
+      await press(w.pane, q.toYes || "Down");
       continue;
     }
     pressed.set(w.pane, now);

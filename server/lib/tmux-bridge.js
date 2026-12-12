@@ -157,12 +157,15 @@ function isStarting(pid, pane, panes) {
 /** Codex windows seen past their start-up; a menu there later is the conversation's own. */
 const begun = new Set();
 
-/** True when a Codex screen shows a start-up menu: its footer, and no session header above it. */
+/**
+ * True when a Codex screen ends in a menu's footer ("enter continue · esc skip", "enter continue ·
+ * esc back"). Codex 0.177 prints its header before asking "Trust this folder?", so the header does
+ * not mean it has begun: it has once it opened its thread (see taskWindows).
+ */
 function codexMenu(screen) {
   const lines = screen.split("\n").filter((l) => l.trim());
-  return (
-    /\benter (to )?(continue|confirm)\b|\besc (to )?skip\b/i.test(lines.slice(-3).join("\n")) &&
-    !/OpenAI Codex \(v/.test(screen)
+  return /\benter (to )?(continue|confirm)\b|\besc (to )?(skip|back)\b/i.test(
+    lines.slice(-3).join("\n")
   );
 }
 
@@ -186,9 +189,11 @@ async function taskWindows() {
     const task = taskWindow(pid);
     if (!task) continue;
     let phase = isStarting(pid, pane, panes) ? "shell" : "agent";
+    // A new Codex task is starting until Codex has opened its thread in the pane; a menu before
+    // that (update, folder trust) is a start-up question, one after it the conversation's own.
     if (phase === "agent" && !task.sessionId && !begun.has(pane)) {
-      if (codexMenu(await capture(pane, 200).catch(() => ""))) phase = "menu";
-      else if (panes.busy.has(pane)) begun.add(pane);
+      if (sessionsInPane(pane, panes).size > 0) begun.add(pane);
+      else if (codexMenu(await capture(pane, 40).catch(() => ""))) phase = "menu";
     }
     out.push({ key: windowKey(task, pane), pane, phase, ...task });
   }
@@ -538,6 +543,12 @@ async function startAgent({
       ? `command claude --dangerously-skip-permissions --resume "$id"${modelArg}${promptArg}`
       : `command claude --dangerously-skip-permissions --session-id "$id"${modelArg}${promptArg}`;
   } else if (provider === "codex") {
+    // Never stopped at "Trust this folder?": Codex trusts per folder since 0.177.
+    try {
+      require("./codex-trust").trust([cwd]);
+    } catch (err) {
+      console.warn("[codex-trust] could not trust", cwd, err.message);
+    }
     agent = resumeSessionId
       ? `${codex} resume${codexArgs} "$id"${promptArg}`
       : `${codex}${codexArgs}${promptArg}`;

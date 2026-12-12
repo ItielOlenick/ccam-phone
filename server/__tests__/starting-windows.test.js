@@ -77,6 +77,8 @@ before(async () => {
   process.env.CCAM_TMUX_SESSION = "tasks";
   process.env.CCAM_NO_SYSTEMD_SCOPE = "1";
   process.env.CLAUDE_HOME = path.join(dir, "claude");
+  // Codex's config here, not the real one: starting a Codex task trusts its folder there.
+  process.env.DASHBOARD_CODEX_HOME = path.join(dir, "codex-home");
   process.env.DASHBOARD_DB_PATH = path.join(dir, "test.db");
   process.env.CCAM_PRESENCE_FILE = "";
   // A server whose environment has ZDOTDIR, with a plain first window.
@@ -259,21 +261,43 @@ test("a new Codex task has a window key while it waits", { skip }, async () => {
     prompt: "hi",
   });
   assert.equal(sessionId, null);
+  // Its folder is trusted for Codex before Codex starts, in Codex's own config.
+  const config = fs.readFileSync(
+    path.join(process.env.DASHBOARD_CODEX_HOME, "config.toml"),
+    "utf8"
+  );
+  assert.ok(config.includes(`[projects."${fs.realpathSync(dir)}"]\ntrust_level = "trusted"`));
   await until(async () => /\[Y\/n\]/.test(await bridge.capture(pane)), "question");
   assert.deepEqual(await bridge.windowState(key), { pane, state: "starting" });
 });
 
+/** A Codex home for these tests, and its thread lock folder (the real Codex holds one open). */
+const codexHome = () => {
+  const home = path.join(dir, "codex-home");
+  fs.mkdirSync(path.join(home, "thread-writer-locks"), { recursive: true });
+  process.env.DASHBOARD_CODEX_HOME = home;
+  return path.join(home, "thread-writer-locks");
+};
+
 test("a Codex update menu is a start-up question; a later menu is not", { skip }, async () => {
   fs.rmSync(path.join(dir, "ask"));
   const args = path.join(dir, "codex-args");
-  // Not a shell script: tmux must see a program other than a shell, as with the real Codex.
+  const lock = path.join(codexHome(), "01a2670b-0000-7000-8000-0000000000a1.lock");
+  // Not a shell script: tmux must see a program other than a shell, as with the real Codex. Past
+  // the update menu it opens its thread (holds the lock), then a menu of its own comes up.
   write(
     "bin/codex",
     `#!/usr/bin/env node
-require("fs").writeFileSync(${JSON.stringify(args)}, process.argv.slice(2).join(" "));
+process.title = "codex";
+const fs = require("fs");
+fs.writeFileSync(${JSON.stringify(args)}, process.argv.slice(2).join(" "));
 const screens = [">_ OpenAI Codex (v1)", "pick a model\\npress enter to confirm"];
+let fd;
 console.log("Update available\\n1. Update now\\n2. Skip\\n  enter continue · esc skip");
-process.stdin.on("data", () => console.log("\\x1b[2J\\x1b[3J\\x1b[H" + (screens.shift() || "")));
+process.stdin.on("data", () => {
+  fd ??= fs.openSync(${JSON.stringify(lock)}, "w");
+  console.log("\\x1b[2J\\x1b[3J\\x1b[H" + (screens.shift() || ""));
+});
 `
   );
   const { pane, key } = await bridge.spawnAgent({ provider: "codex", cwd: dir, prompt: "hi" });
@@ -291,6 +315,31 @@ process.stdin.on("data", () => console.log("\\x1b[2J\\x1b[3J\\x1b[H" + (screens.
   assert.equal(await state(), "running");
 });
 
+test("Codex 0.177's trust question after its header is a start-up question", { skip }, async () => {
+  const lock = path.join(codexHome(), "01a2670b-0000-7000-8000-0000000000b2.lock");
+  write(
+    "bin/codex",
+    `#!/usr/bin/env node
+process.title = "codex";
+const fs = require("fs");
+console.log(">_ OpenAI Codex (v0.177.3)\\n\\n› Ask Codex to do anything");
+setTimeout(() => console.log("\\x1b[2J\\x1b[H  Folder access\\n  /x\\n  Trust this folder?\\n› 1. Trust and continue\\n  2. Back to Agent Command Center\\n  enter continue · esc back · ^c quit"), 300);
+let fd;
+process.stdin.on("data", () => {
+  fd ??= fs.openSync(${JSON.stringify(lock)}, "w");
+  console.log("\\x1b[2J\\x1b[H>_ OpenAI Codex (v0.177.3)\\n› Ask Codex to do anything");
+});
+`
+  );
+  const { pane, key } = await bridge.spawnAgent({ provider: "codex", cwd: dir, prompt: "hi" });
+  await until(async () => /Trust this folder/.test(await bridge.capture(pane)), "trust question");
+  assert.equal((await bridge.windowState(key))?.state, "starting");
+  assert.ok((await call("GET", "/starting")).body.windows.some((w) => w.key === key));
+  await call("POST", `/${key}/send`, { keys: ["Enter"] });
+  await until(async () => (await bridge.windowState(key))?.state === "running", "begun");
+  await bridge.send(pane, { keys: ["C-c"] }).catch(() => {});
+});
+
 test("a new Codex task keeps its window key after Codex opens its thread", { skip }, async () => {
   const home = path.join(dir, "codex-home");
   const locks = path.join(home, "thread-writer-locks");
@@ -306,8 +355,6 @@ console.log(">_ OpenAI Codex (v1)\\nthread open", fd);
 setInterval(() => {}, 1000);
 `
   );
-  const before = process.env.DASHBOARD_CODEX_HOME;
-  process.env.DASHBOARD_CODEX_HOME = home;
   try {
     const { pane, key } = await bridge.spawnAgent({ provider: "codex", cwd: dir, prompt: "hi" });
     await until(async () => /thread open/.test(await bridge.capture(pane)), "thread");
@@ -325,8 +372,7 @@ setInterval(() => {}, 1000);
     await bridge.endAgent(pane, "codex").catch(() => {});
     await bridge.send(pane, { keys: ["C-c"] }).catch(() => {});
   } finally {
-    if (before === undefined) delete process.env.DASHBOARD_CODEX_HOME;
-    else process.env.DASHBOARD_CODEX_HOME = before;
+    /* the file's own Codex home stays */
   }
 });
 

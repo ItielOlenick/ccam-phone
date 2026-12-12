@@ -1,8 +1,9 @@
 /**
  * @file auto-trust.test.js
- * @description Claude's folder trust question is answered "Yes" in a dashboard window for a folder
- * inside the covered root, once: from "No, exit" (where the menu opens) it moves down first and
- * presses Enter only after "Yes" shows selected. Outside the root, or on any other screen, nothing.
+ * @description Claude's and Codex's folder trust questions are answered "Yes" in a dashboard window
+ * for a folder inside the covered root, once: from "No, exit" (where Claude's menu opens) it moves
+ * down first, from Codex's "Back" up, and presses Enter only after "Yes" shows selected. Outside
+ * the root, or on any other screen, nothing.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -88,4 +89,47 @@ test("does not answer the same pane twice while it redraws", async () => {
   assert.deepEqual(await run(screens, { pressed, now: 0 }), ["%1 Enter"]);
   assert.deepEqual(await run(screens, { pressed, now: 5_000 }), []);
   assert.deepEqual(await run(screens, { pressed, now: 60_000 }), ["%1 Enter"]);
+});
+
+/** Codex 0.177's trust question, with "Trust and continue" selected or not. */
+const codexScreen = (folder, yesSelected = true) => `>_ OpenAI Codex (v0.177.3)
+
+  Folder access
+  ${folder}
+  Trust this folder? Codex can read, edit, and run files here, subject to your
+  permission settings. Your trust decision will be saved.
+${yesSelected ? "›" : " "} 1. Trust and continue
+${yesSelected ? " " : "›"} 2. Back to Agent Command Center
+  enter continue · esc back · ^c quit
+`;
+
+test("reads Codex's trust question and answers it the same way", async () => {
+  assert.deepEqual(trustQuestion(codexScreen("/home/u/repos/app")), {
+    folder: "/home/u/repos/app",
+    yes: true,
+    toYes: "Up",
+  });
+  assert.equal(trustQuestion(codexScreen("/home/u/repos/app", false)).yes, false);
+  assert.equal(trustQuestion("Trust this folder?\n› Ask Codex to do anything"), null);
+  const presses = await run({
+    "%1": { cwd: "/home/u/repos/app", text: codexScreen("/home/u/repos/app") },
+    "%2": { cwd: "/home/u/repos/x", text: codexScreen("/home/u/repos/x", false) },
+    "%3": { cwd: "/srv/other", text: codexScreen("/srv/other") },
+  });
+  assert.deepEqual(presses, ["%1 Enter", "%2 Up"]);
+});
+
+test("a Codex window at its start-up menu is answered too; one still in the shell is not", async () => {
+  const presses = [];
+  await check(new Map(), {
+    now: 0,
+    top: "/home/u",
+    windows: async () => [
+      { pane: "%1", phase: "menu", sessionId: "", cwd: "/home/u/r" },
+      { pane: "%2", phase: "shell", sessionId: "", cwd: "/home/u/r" },
+    ],
+    capture: async () => codexScreen("/home/u/r"),
+    press: async (pane, key) => presses.push(`${pane} ${key}`),
+  });
+  assert.deepEqual(presses, ["%1 Enter"]);
 });
