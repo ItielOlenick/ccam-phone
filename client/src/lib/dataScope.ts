@@ -273,6 +273,8 @@ export interface DataScope {
 
 /** localStorage key for the persisted scope. */
 const STORAGE_KEY = "ccam-data-scope";
+/** Set once a stored "Claude only" has been turned into both products (see `load`). */
+const BOTH_MIGRATION_KEY = "ccam-data-scope-both-v1";
 /** Scope for a first visit: every machine and both products. */
 const DEFAULT_SCOPE: DataScope = { mode: "all", selected: [] };
 
@@ -294,10 +296,17 @@ function load(): DataScope {
     const selected = Array.isArray(parsed.selected)
       ? parsed.selected.filter((s): s is string => typeof s === "string")
       : [];
-    const provider: ProviderScope | undefined =
+    let provider: ProviderScope | undefined =
       parsed.provider === "codex" || parsed.provider === "both" || parsed.provider === "claude"
         ? parsed.provider
         : undefined;
+    // Codex parity: "Claude only" was the old first-run default, and the phone has no switch to
+    // undo it, so Codex sessions stayed hidden ("Session not found"). Once, it becomes both.
+    if (provider === "claude" && !localStorage.getItem(BOTH_MIGRATION_KEY)) {
+      provider = undefined;
+      localStorage.setItem(BOTH_MIGRATION_KEY, "1");
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode, selected }));
+    }
     return provider ? { mode, selected, provider } : { mode, selected };
   } catch {
     return DEFAULT_SCOPE;
@@ -368,9 +377,9 @@ export function activeSourcesParam(): string | null {
   return current.selected.length > 0 ? current.selected.join(",") : "local";
 }
 
-/** The `providers` API query value, or null when the viewer selected both products. */
+/** The `providers` API query value, or null for both products (also when none was chosen). */
 export function activeProvidersParam(): string | null {
-  return current.provider === "both" ? null : current.provider || "claude";
+  return current.provider === "claude" || current.provider === "codex" ? current.provider : null;
 }
 
 /**

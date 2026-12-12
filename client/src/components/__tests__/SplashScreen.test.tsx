@@ -244,6 +244,8 @@ describe("SplashScreen", () => {
     info.mockResolvedValue(hookInfo(true, false));
 
     render(<SplashScreen />);
+    // Both is preselected (Codex parity); Claude Code alone is picked here.
+    await user.click(screen.getByRole("radio", { name: /^claude code/i }));
     await user.click(screen.getByRole("button", { name: "Continue to dashboard" }));
 
     expect(info).toHaveBeenCalledTimes(1);

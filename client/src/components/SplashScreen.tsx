@@ -304,7 +304,7 @@ export function SplashScreen() {
       return true;
     }
   });
-  const [provider, setProvider] = useState<ProviderScope>("claude");
+  const [provider, setProvider] = useState<ProviderScope>("both");
   const [hookGateOpen, setHookGateOpen] = useState(false);
   const [checkingHooks, setCheckingHooks] = useState(false);
   const [hookStatus, setHookStatus] = useState<HookStatus | null>(null);

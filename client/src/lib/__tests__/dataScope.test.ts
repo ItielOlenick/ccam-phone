@@ -213,14 +213,28 @@ describe("dataScope store", () => {
 
   it("maps Claude, Codex, and both to the correct global providers filter", async () => {
     const m = await freshModule();
-    // Backward-compatible installs keep their existing Claude-only view.
-    expect(m.activeProvidersParam()).toBe("claude");
+    // Nothing chosen: both products (the phone has no switch, and Codex sessions must show).
+    expect(m.activeProvidersParam()).toBeNull();
     m.setProviderScope("codex");
     expect(m.activeProvidersParam()).toBe("codex");
     m.setProviderScope("both");
     expect(m.activeProvidersParam()).toBeNull();
     m.setProviderScope("claude");
     expect(m.activeProvidersParam()).toBe("claude");
+  });
+
+  it("turns a stored Claude-only view into both once, and keeps a later choice", async () => {
+    const m = await freshModule({ mode: "all", selected: [], provider: "claude" });
+    expect(m.activeProvidersParam()).toBeNull();
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual({ mode: "all", selected: [] });
+    // A Claude-only view chosen after that stays (reload without clearing storage).
+    m.setProviderScope("claude");
+    vi.resetModules();
+    const again = await import("../dataScope");
+    expect(again.activeProvidersParam()).toBe("claude");
+    localStorage.clear();
+    const codex = await freshModule({ mode: "all", selected: [], provider: "codex" });
+    expect(codex.activeProvidersParam()).toBe("codex");
   });
 
   it("'selected' with an empty selection degrades to local-only (never empty app)", async () => {
