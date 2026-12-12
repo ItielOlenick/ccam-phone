@@ -54,20 +54,23 @@ test("defaults: empty until saved, saved in parts, bad values refused", async ()
     });
     return { status: res.status, body: await res.json() };
   };
-  assert.deepEqual(await get(), { model: "", effort: "", codeMode: false });
+  const codex = { codexModel: "", codexEffort: "" };
+  assert.deepEqual(await get(), { model: "", effort: "", codeMode: false, ...codex });
   assert.deepEqual((await put({ codeMode: true })).body, {
     model: "",
     effort: "",
     codeMode: true,
+    ...codex,
   });
   assert.deepEqual((await put({ model: "sonnet", effort: "high" })).body, {
     model: "sonnet",
     effort: "high",
     codeMode: true,
+    ...codex,
   });
   assert.equal((await put({ model: "gpt" })).status, 400);
   assert.equal((await put({ effort: "huge" })).status, 400);
   assert.equal((await put({ codeMode: "on" })).status, 400);
-  assert.deepEqual(await get(), { model: "sonnet", effort: "high", codeMode: true });
+  assert.deepEqual(await get(), { model: "sonnet", effort: "high", codeMode: true, ...codex });
   assert.deepEqual((await put({ model: "" })).body.model, "");
 });

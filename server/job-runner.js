@@ -1,7 +1,7 @@
 /**
  * @file job-runner.js
  * @description Starts scheduled jobs when they are due: types one short line into an idle live
- * Claude session, resumes an ended one, or starts a new one, always in tmux. Never twice and never
+ * Claude or Codex session, resumes an ended one, or starts a new (Claude) one, always in tmux. Never twice and never
  * late come before everything else: a job is claimed with one guarded UPDATE before anything is
  * typed, is never started outside its window, and a job whose runner died between the claim and the
  * delivery is marked failed instead of tried again. Typing happens only into a clearly empty input
@@ -16,7 +16,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { createJobStore, openQuestion, list, COOLDOWN_MS } = require("./lib/job-store");
 const { showWhen } = require("./lib/job-time");
-const screen = require("./lib/claude-screen");
+const claudeScreen = require("./lib/claude-screen");
+const codexScreen = require("./lib/codex-screen");
 const { createTimerReader } = require("./lib/session-timers");
 const { createBackgroundReader, personWrote } = require("./lib/session-background");
 const codeModeLib = require("./lib/code-mode");
@@ -191,7 +192,16 @@ function createJobRunner(deps) {
   const store = deps.store || createJobStore(deps.db, now);
   const bridge = deps.bridge || require("./lib/tmux-bridge");
   const proc = deps.proc || require("./lib/session-process");
-  const liveIds = deps.liveIds || (() => require("./lib/claude-live").liveClaudeSessionIds());
+  const liveIds =
+    deps.liveIds ||
+    (() =>
+      new Set([
+        ...require("./lib/claude-live").liveClaudeSessionIds(),
+        ...require("./lib/codex-live").liveCodexSessionIds(),
+      ]));
+  /** The input reader for a session's agent: Claude's or Codex's screen. */
+  const screenOf = (id) =>
+    (proc.providerOf ? proc.providerOf(id) : "claude") === "codex" ? codexScreen : claudeScreen;
   const pendingQuestion =
     deps.pendingQuestion || ((id) => require("./lib/pending-questions").get(id));
   const broadcast = deps.broadcast || (() => {});
@@ -289,7 +299,7 @@ function createJobRunner(deps) {
     // Claude Code's own state is the first source; the dashboard's is used when it has none.
     if (!live.status && (!row || !row.awaiting_reason)) return "the session is working";
     if (await bridge.inMode(pane)) return "its tmux window is in copy mode";
-    const read = screen.readInput(await bridge.captureStyled(pane));
+    const read = screenOf(id).readInput(await bridge.captureStyled(pane));
     if (read.state === "draft") return "there is a draft in its input";
     if (read.state === "none") return "its input is not on the screen (a menu, or another view)";
     return null;
@@ -298,6 +308,7 @@ function createJobRunner(deps) {
   /** Type the job's line and make sure it was sent. Throws only before anything was typed. */
   async function type(job, id, pane) {
     const line = jobLine(job);
+    const screen = screenOf(id);
     await bridge.send(pane, { text: line, submit: false });
     let holds = false;
     for (let i = 0; i < 15 && !holds; i++) {
@@ -357,7 +368,8 @@ function createJobRunner(deps) {
       }
       touched = true;
       const out = await bridge.spawnAgent({
-        provider: "claude",
+        // A job in a Codex session resumes it with Codex; a new session is a Claude one.
+        provider: id && proc.providerOf ? proc.providerOf(id) : "claude",
         cwd: place.resume || job.cwd,
         prompt: jobLine(job),
         label: job.title,
@@ -469,6 +481,7 @@ function createJobRunner(deps) {
    * @returns {Promise<"ended"|"busy"|"draft">}
    */
   async function exitIdle(id, pane) {
+    const screen = screenOf(id);
     await bridge.send(pane, { text: "/exit", submit: false });
     let holds = false;
     for (let i = 0; i < 10 && !holds; i++) {

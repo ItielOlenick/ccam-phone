@@ -873,6 +873,21 @@ export interface CcamDefaults {
   model: string;
   effort: string;
   codeMode: boolean;
+  /** Codex model slug for a new Codex task; "" = Codex's own default (its config.toml). */
+  codexModel?: string;
+  /** Codex reasoning level for a new Codex task; "" = Codex's own default. */
+  codexEffort?: string;
+}
+
+/** A model Codex offers in its /model list (server `lib/codex-models.js`). */
+export interface CodexModel {
+  /** Slug, as `codex -m` takes it. */
+  id: string;
+  label: string;
+  hint: string;
+  /** Reasoning levels it takes, lowest first. */
+  efforts: string[];
+  defaultEffort: string | null;
 }
 
 export function dashboardToken(): string | null {
@@ -2260,6 +2275,8 @@ export const api = {
         state?: "starting" | "running" | "exited";
         /** The AskUserQuestion call the agent waits on, from its hook; null when none is known. */
         question?: { questions: PendingQuestion[]; at: string } | null;
+        /** For a new Codex task's window key: the thread Codex opened in it, once known. */
+        sessionId?: string;
       }>(`/terminal/${encodeURIComponent(sessionId)}?lines=${lines}${start ? "&start=1" : ""}`),
     /** GET /api/terminal/starting - task windows whose agent has not begun. */
     starting: () => request<{ windows: StartingWindow[] }>("/terminal/starting"),
@@ -2298,6 +2315,25 @@ export const api = {
       if (!res.ok || !data.path) throw new Error(data.error?.message || `HTTP ${res.status}`);
       return { path: data.path };
     },
+    /** GET /api/terminal/codex-models - Codex's /model list and the user's Codex defaults. */
+    codexModels: () =>
+      request<{ models: CodexModel[]; defaults: { model: string | null; effort: string | null } }>(
+        "/terminal/codex-models"
+      ),
+    /** GET /api/terminal/:sessionId/codex-settings - a Codex session's model and level now. */
+    codexSettings: (sessionId: string) =>
+      request<{ model: string | null; effort: string | null; live: boolean }>(
+        `/terminal/${encodeURIComponent(sessionId)}/codex-settings`
+      ),
+    /**
+     * POST /api/terminal/:sessionId/model - switch an idle Codex session's model and/or reasoning
+     * level, this session only (empty keeps the current one).
+     */
+    codexSwitch: (sessionId: string, pick: { model?: string; effort?: string }) =>
+      request<{ ok: true; message: string }>(`/terminal/${encodeURIComponent(sessionId)}/model`, {
+        method: "POST",
+        body: JSON.stringify({ provider: "codex", ...pick }),
+      }),
     /** POST /api/terminal/:sessionId/model - switch an idle Claude session's model, this session only. */
     model: (sessionId: string, model: string) =>
       request<{ ok: true; message: string }>(`/terminal/${encodeURIComponent(sessionId)}/model`, {
@@ -2324,16 +2360,20 @@ export const api = {
       }),
     /**
      * POST /api/terminal/spawn - start Claude or Codex in a new window of the "tasks" tmux
-     * session (new task, or resume an ended session). sessionId is null for a new Codex task.
+     * session (new task, or resume an ended session). sessionId is null for a new Codex task
+     * whose thread did not open in time.
      */
     spawn: (body: {
       provider?: "claude" | "codex";
       cwd: string;
       prompt?: string;
       resumeSessionId?: string;
-      /** Claude only: a model id from lib/claudeModels (an alias, or an older version's full id). */
+      /**
+       * Claude: a model id from lib/claudeModels (an alias, or an older version's full id).
+       * Codex: a model slug from `terminal.codexModels`.
+       */
       model?: string;
-      /** Claude only: an effort level from lib/claudeModels. */
+      /** Claude: an effort level from lib/claudeModels. Codex: one of the model's levels. */
       effort?: string;
       /** Claude only, new chats: start in Code Mode. A resume keeps the chat's own mode. */
       codeMode?: boolean;
@@ -2343,7 +2383,7 @@ export const api = {
         { method: "POST", body: JSON.stringify(body) }
       ),
   },
-  /** The dashboard's defaults for a new Claude task (server `routes/defaults.js`). */
+  /** The dashboard's defaults for a new Claude or Codex task (server `routes/defaults.js`). */
   defaults: {
     get: () => request<CcamDefaults>("/defaults"),
     set: (patch: Partial<CcamDefaults>) =>

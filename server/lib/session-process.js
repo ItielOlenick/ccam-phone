@@ -1,6 +1,7 @@
 /**
  * @file session-process.js
- * @description What is running for one Claude session id on this machine: the live process from
+ * @description What is running for one session id on this machine (Claude Code, and Codex through
+ * `codex-live.js`; the Claude-only parts below are named claude*): the live process from
  * `~/.claude/sessions/<pid>.json` with the state Claude Code writes there (idle, busy, waiting), and
  * any process whose command line resumes or starts that id. The command line matters because a
  * window restored after a reboot is running before Claude has written its session file, and
@@ -14,6 +15,8 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+
+const codexLive = require("./codex-live");
 
 const SHELLS = new Set(["zsh", "bash", "sh", "dash", "-zsh", "-bash"]);
 
@@ -44,7 +47,7 @@ function isIdleStatus(status) {
  * The live interactive Claude processes, from Claude Code's own files.
  * @returns {{ pid: number, start: string, sessionId: string, status: string|null }[]}
  */
-function liveSessions() {
+function claudeLiveSessions() {
   const dir = path.join(claudeDir(), "sessions");
   let files = [];
   try {
@@ -126,7 +129,7 @@ function movedOn(pid, id, live) {
  * True when some process on this machine was started for this session id and has not moved to
  * another conversation since (after /clear its command line still names the old one).
  */
-function hasProcessFor(id) {
+function claudeHasProcessFor(id) {
   if (!/^[A-Za-z0-9-]{8,80}$/.test(id)) return false;
   let pids = [];
   try {
@@ -134,7 +137,7 @@ function hasProcessFor(id) {
   } catch {
     return false;
   }
-  const live = liveSessions();
+  const live = claudeLiveSessions();
   for (const p of pids) {
     try {
       const argv = fs.readFileSync(`/proc/${p}/cmdline`, "utf8").split("\0").filter(Boolean);
@@ -147,7 +150,7 @@ function hasProcessFor(id) {
 }
 
 /** The session's transcript file, or null. */
-function transcriptFile(id) {
+function claudeTranscriptFile(id) {
   if (!/^[A-Za-z0-9-]{8,80}$/.test(id)) return null;
   const root = path.join(claudeDir(), "projects");
   let dirs = [];
@@ -168,8 +171,8 @@ function transcriptFile(id) {
  * transcript's own project folder.
  * @returns {string|null}
  */
-function homeFolder(id) {
-  const file = transcriptFile(id);
+function claudeHomeFolder(id) {
+  const file = claudeTranscriptFile(id);
   if (!file) return null;
   const slug = path.basename(path.dirname(file));
   let fd;
@@ -208,6 +211,36 @@ function transcriptHas(id, marker) {
   }
 }
 
+/**
+ * The live interactive sessions: Claude's (from its session files) and Codex's (`codex-live.js`,
+ * marked `provider: "codex"`, status read from its rollout).
+ * @returns {{ pid: number, start: string, sessionId: string, status: string|null,
+ *   startedAt: number, provider?: "codex" }[]}
+ */
+function liveSessions() {
+  return [...claudeLiveSessions(), ...codexLive.liveSessions()];
+}
+
+/** True when a process was started for this session (see claudeHasProcessFor), Codex's too. */
+function hasProcessFor(id) {
+  return claudeHasProcessFor(id) || codexLive.resumingProcess(id);
+}
+
+/** The session's transcript: Claude's, or a Codex session's rollout; null when neither. */
+function transcriptFile(id) {
+  return claudeTranscriptFile(id) || codexLive.rolloutFile(id);
+}
+
+/** The folder the session was started in (Claude's transcript, or Codex's session_meta). */
+function homeFolder(id) {
+  return claudeTranscriptFile(id) ? claudeHomeFolder(id) : codexLive.homeFolder(id);
+}
+
+/** "codex" when the id is a Codex session on this machine, else "claude". */
+function providerOf(id) {
+  return !claudeTranscriptFile(id) && codexLive.rolloutFile(id) ? "codex" : "claude";
+}
+
 /** Identifies this process across restarts and reboots. */
 function processToken(pid = process.pid) {
   let boot = "";
@@ -227,6 +260,7 @@ function tokenAlive(token) {
 
 module.exports = {
   isIdleStatus,
+  providerOf,
   liveSessions,
   hasProcessFor,
   namesSession,

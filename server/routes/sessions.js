@@ -1152,8 +1152,12 @@ function parseCodexMessage(entry, line) {
       .filter((block) => block.type === "text")
       .map((block) => block.text || "")
       .join("\n");
-    // Codex injects this descriptor at session start; it is not a human turn.
-    if ((!text.trim() && content.length === 0) || text.trim().startsWith("<environment_context>")) {
+    // Codex injects these at session start (its environment, the AGENTS.md files); they are not
+    // a human turn.
+    if (
+      (!text.trim() && content.length === 0) ||
+      /^(?:<environment_context>|<user_instructions>|# AGENTS\.md instructions\b)/.test(text.trim())
+    ) {
       return null;
     }
     // `event_msg:user_message` is Codex's durable human-turn record. A matching
@@ -1220,6 +1224,23 @@ async function readCodexTranscript(jsonlPath, { limit, afterLine, beforeLine, of
     try {
       entry = JSON.parse(line);
     } catch {
+      continue;
+    }
+    // Each model response is followed by its token use: shown on the agent's row it produced,
+    // like Claude's per-message usage. Codex counts cached input inside input_tokens.
+    if (entry.type === "token_usage_record" && entry.payload?.usage) {
+      const last = messages[messages.length - 1];
+      if (last && last.sender === "assistant" && !last.usage) {
+        const u = entry.payload.usage;
+        const cached = Number(u.cached_input_tokens) || 0;
+        const write = Number(u.cache_write_input_tokens) || 0;
+        last.usage = {
+          input_tokens: Math.max(0, (Number(u.input_tokens) || 0) - cached - write),
+          cache_read_input_tokens: cached,
+          cache_creation_input_tokens: write,
+          output_tokens: Number(u.output_tokens) || 0,
+        };
+      }
       continue;
     }
     const message = parseCodexMessage(entry, lineNum);

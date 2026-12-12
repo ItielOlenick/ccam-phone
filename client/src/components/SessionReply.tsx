@@ -19,6 +19,10 @@
  *   - The typed text is kept in the browser per session (`lib/drafts.ts`), so it is still there
  *     after leaving the page. A sent message shows in the conversation at once, and stays there,
  *     marked Sending, Not read yet or Not sent, until the agent's transcript has it.
+ *   - Model: Claude's model and effort; for Codex, Codex's own models (`~/.codex/models_cache.json`)
+ *     and the reasoning levels the picked model takes. On a live Codex chat a pick goes through
+ *     Codex's /model menu for this session only (`server/lib/codex-model-switch.js`); on an ended
+ *     one it is used when it is continued.
  *   - Done / Mark done asks once on the page, then goes to the Board at once; the session ends in
  *     the background (`lib/sessionEnding.ts`) and a failure shows on the Board and here.
  * @author Son Nguyen <hoangson091104@gmail.com>
@@ -33,6 +37,8 @@ import type { RunHandle } from "../lib/api";
 import { eventBus } from "../lib/eventBus";
 import { PickChips } from "./PickChips";
 import { ModelPicker } from "./ModelPicker";
+import { CodexModelPicker } from "./CodexModelPicker";
+import { useCodexCatalog } from "../lib/codexModels";
 import { SpeechBar } from "./Speech";
 import { claudeModelOf, modelLabel } from "../lib/claudeModels";
 import { AttachButton, AttachmentChips, useAttachTextBox, useAttachments } from "./Attachments";
@@ -249,8 +255,23 @@ export function SessionReply({
   /** A message is starting this session again; a second one would start it twice. */
   const starting =
     usePendingSends(session.id).some((p) => p.state === "sending" && !p.canRetry) && !inTmux;
+  /** A live Codex chat's model and level, read when the Model panel opens. */
+  const [codexNow, setCodexNow] = useState<{ model: string; effort: string } | null>(null);
+  const codexCatalog = useCodexCatalog(isCodex && picking);
   useEffect(() => {
-    if (!picking || !inTmux) return;
+    if (!picking || !inTmux || !isCodex) return;
+    let stale = false;
+    setCodexNow(null);
+    api.terminal
+      .codexSettings(session.id)
+      .then((r) => !stale && setCodexNow({ model: r.model ?? "", effort: r.effort ?? "" }))
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [picking, inTmux, isCodex, session.id]);
+  useEffect(() => {
+    if (!picking || !inTmux || isCodex) return;
     let stale = false;
     api.terminal
       .effort(session.id)
@@ -259,7 +280,7 @@ export function SessionReply({
     return () => {
       stale = true;
     };
-  }, [picking, inTmux, session.id]);
+  }, [picking, inTmux, isCodex, session.id]);
   useEffect(() => {
     if (!picking || isCodex) return;
     let stale = false;
@@ -355,8 +376,8 @@ export function SessionReply({
       cwd: session.cwd,
       prompt: msg,
       resumeSessionId: session.id,
-      ...(resumeModel && !isCodex ? { model: resumeModel } : {}),
-      ...(resumeEffort && !isCodex ? { effort: resumeEffort } : {}),
+      ...(resumeModel ? { model: resumeModel } : {}),
+      ...(resumeEffort ? { effort: resumeEffort } : {}),
     });
     clearEnding(session.id);
     const parked = !res.ready && res.key;
@@ -414,7 +435,26 @@ export function SessionReply({
 
   const recorded = claudeModelOf(session.model);
   const ended = !inTmux && !live && !elsewhere;
-  const canPick = !isCodex && !ending && !confirming && (inTmux || ended);
+  const canPick = !ending && !confirming && (inTmux || ended);
+  /** A Codex pick: on a live chat it switches now (both in one go), else it is for the resume. */
+  const pickCodex = (p: { model: string; effort: string }) => {
+    setNote(null);
+    if (!inTmux) {
+      setResumeModel(p.model);
+      setResumeEffort(p.effort);
+      return;
+    }
+    void run(async () => {
+      const res = await api.terminal.codexSwitch(session.id, {
+        ...(p.model ? { model: p.model } : {}),
+        ...(p.effort ? { effort: p.effort } : {}),
+      });
+      setNote(res.message);
+      const now = await api.terminal.codexSettings(session.id).catch(() => null);
+      setCodexNow(now ? { model: now.model ?? "", effort: now.effort ?? "" } : p);
+      void refreshScreen();
+    });
+  };
   const pick = (model: string) => {
     setNote(null);
     if (!inTmux) {
@@ -641,7 +681,28 @@ export function SessionReply({
         )}
       </div>
 
-      {picking && canPick && (
+      {picking && canPick && isCodex && (
+        <div className="space-y-2.5 rounded-xl border border-border bg-surface-1 p-2.5">
+          <CodexModelPicker
+            catalog={codexCatalog}
+            model={inTmux ? (codexNow?.model ?? "") : resumeModel}
+            effort={inTmux ? (codexNow?.effort ?? "") : resumeEffort}
+            onPick={pickCodex}
+            none={inTmux ? undefined : "Same as before"}
+            disabled={busy || (inTmux && (working || asking || codexNow === null))}
+          />
+          <div className="text-xs text-gray-400">
+            {inTmux
+              ? working || asking
+                ? "You can switch when it is waiting for you."
+                : busy
+                  ? "Switching…"
+                  : "This chat only. A model tap takes that model's default level."
+              : "Used when you send the next message. This chat only."}
+          </div>
+        </div>
+      )}
+      {picking && canPick && !isCodex && (
         <div className="space-y-2.5 rounded-xl border border-border bg-surface-1 p-2.5">
           <ModelPicker
             value={inTmux ? (switched ?? recorded) : resumeModel}

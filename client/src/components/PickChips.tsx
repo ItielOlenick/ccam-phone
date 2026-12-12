@@ -1,7 +1,7 @@
 /**
  * @file PickChips.tsx
- * @description One named row of chips to pick a thinking effort or Code Mode
- * (off/on) from, with an optional "no choice" chip first.
+ * @description One named row of chips to pick a thinking effort, a Codex reasoning level or Code
+ * Mode (off/on) from, with an optional "no choice" chip first.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -12,18 +12,21 @@ const label = (id: string) => (id === "xhigh" ? "xHigh" : id.charAt(0).toUpperCa
 /** The chips; `none` is the label of the chip that picks the empty value. */
 export function PickChips({
   kind,
+  ids: given,
   value,
   onPick,
   none,
   disabled = false,
 }: {
-  kind: "Effort" | "Code Mode";
+  kind: "Effort" | "Reasoning" | "Code Mode";
+  /** The choices, when not Claude's effort levels or off/on (Codex's levels for a model). */
+  ids?: readonly string[];
   value: string;
   onPick: (id: string) => void;
   none?: string;
   disabled?: boolean;
 }) {
-  const ids: readonly string[] = kind === "Effort" ? CLAUDE_EFFORTS : ["off", "on"];
+  const ids: readonly string[] = given ?? (kind === "Effort" ? CLAUDE_EFFORTS : ["off", "on"]);
   const items: Array<[string, string]> = ids.map((id) => [id, label(id)]);
   if (none) items.unshift(["", none]);
   return (

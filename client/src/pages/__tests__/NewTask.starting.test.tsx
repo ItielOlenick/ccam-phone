@@ -127,13 +127,27 @@ describe("a task that has not started", () => {
     expect(screen.getByText("board page")).toBeInTheDocument();
   });
 
-  it("a Codex task goes to the Board once it is under way", async () => {
+  it("a Codex task opens its session once Codex opened its thread and it is recorded", async () => {
     get.mockResolvedValue({ pane: "%1", screen: ASK, state: "starting" });
+    known.mockRejectedValue(new Error("not found"));
     open("/new?starting=window-143");
     await tick();
     expect(screen.getByText(ASK)).toBeInTheDocument();
-    get.mockResolvedValue({ pane: "%1", screen: "codex", state: "running" });
+    get.mockResolvedValue({ pane: "%1", screen: "codex", state: "running", sessionId: "cx-1" });
     await tick();
+    expect(screen.queryByText("session page")).toBeNull();
+    expect(known).toHaveBeenLastCalledWith("cx-1", { events: false });
+    known.mockResolvedValue({} as never);
+    await tick();
+    expect(screen.getByText("session page")).toBeInTheDocument();
+  });
+
+  it("a Codex task whose thread doesn't show goes to the Board after about 30 s", async () => {
+    get.mockResolvedValue({ pane: "%1", screen: "codex", state: "running" });
+    open("/new?starting=window-143");
+    await tick(20_000);
+    expect(screen.queryByText("board page")).toBeNull();
+    await tick(14_000);
     expect(screen.getByText("board page")).toBeInTheDocument();
   });
 

@@ -182,8 +182,13 @@ test("a task starts, and a session resumes, on the model picked for it", { skip 
     400
   );
   assert.equal((await call("POST", "/spawn", { ...bad, effort: "x; ls" })).status, 400);
+  // Codex takes a reasoning level now, but only one it knows (nothing is started here).
   assert.equal(
-    (await call("POST", "/spawn", { ...bad, provider: "codex", effort: "high" })).status,
+    (await call("POST", "/spawn", { ...bad, provider: "codex", effort: "huge" })).status,
+    400
+  );
+  assert.equal(
+    (await call("POST", "/spawn", { ...bad, provider: "codex", effort: "x; ls" })).status,
     400
   );
   assert.equal((await call("POST", `/${one.sessionId}/model`, { model: "gpt" })).status, 400);
@@ -284,6 +289,45 @@ process.stdin.on("data", () => console.log("\\x1b[2J\\x1b[3J\\x1b[H" + (screens.
   await bridge.send(pane, { keys: ["Enter"] });
   await until(async () => /press enter to confirm/.test(await bridge.capture(pane)), "picker");
   assert.equal(await state(), "running");
+});
+
+test("a new Codex task keeps its window key after Codex opens its thread", { skip }, async () => {
+  const home = path.join(dir, "codex-home");
+  const locks = path.join(home, "thread-writer-locks");
+  fs.mkdirSync(locks, { recursive: true });
+  const id = "01a2670b-0000-7000-8000-00000000c0de";
+  // Like the real Codex: a process named codex that holds its thread's lock open.
+  write(
+    "bin/codex",
+    `#!/usr/bin/env node
+process.title = "codex";
+const fd = require("fs").openSync(${JSON.stringify(path.join(locks, `${id}.lock`))}, "w");
+console.log(">_ OpenAI Codex (v1)\\nthread open", fd);
+setInterval(() => {}, 1000);
+`
+  );
+  const before = process.env.DASHBOARD_CODEX_HOME;
+  process.env.DASHBOARD_CODEX_HOME = home;
+  try {
+    const { pane, key } = await bridge.spawnAgent({ provider: "codex", cwd: dir, prompt: "hi" });
+    await until(async () => /thread open/.test(await bridge.capture(pane)), "thread");
+    await until(
+      async () => require("../lib/codex-live").codexPid(id) !== null,
+      "codex process seen"
+    );
+    // The New task page asks by the key until it learns the session: still running, and named.
+    assert.deepEqual(await bridge.windowState(key), { pane, state: "running" });
+    const got = await call("GET", `/${key}`);
+    assert.equal(got.status, 200);
+    assert.equal(got.body.sessionId, id);
+    assert.deepEqual(await bridge.windowState(key), { pane, state: "running" });
+    assert.equal(await bridge.findPane(id), pane);
+    await bridge.endAgent(pane, "codex").catch(() => {});
+    await bridge.send(pane, { keys: ["C-c"] }).catch(() => {});
+  } finally {
+    if (before === undefined) delete process.env.DASHBOARD_CODEX_HOME;
+    else process.env.DASHBOARD_CODEX_HOME = before;
+  }
 });
 
 test("a waiting task is pushed once, after a while, and again only if it waits anew", async () => {

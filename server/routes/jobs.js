@@ -299,16 +299,16 @@ function backgroundOf(job, caller) {
   return items.length > 0 ? { items, pid: live.pid, start: live.start } : null;
 }
 
-/** A known Claude session id, or an error. */
+/** A known Claude or Codex session id, or an error. */
 function knownSession(value) {
   const id = text(value, "session", 80);
   if (!SESSION_ID_RE.test(id)) throw fail(400, "EBADID", "bad session id");
   const row = sessionRow(id);
-  if (row?.provider && row.provider !== "claude")
-    throw fail(400, "EBADPROVIDER", "only Claude sessions can be scheduled for now");
+  if (row?.provider && row.provider !== "claude" && row.provider !== "codex")
+    throw fail(400, "EBADPROVIDER", "only Claude and Codex sessions can be scheduled");
   const live = proc.liveSessions().some((l) => l.sessionId === id);
   if (!live && !proc.transcriptFile(id))
-    throw fail(404, "ENOSESSION", "no such Claude session on this machine");
+    throw fail(404, "ENOSESSION", "no such Claude or Codex session on this machine");
   return id;
 }
 

@@ -167,4 +167,60 @@ describe("Codex transcript reader", () => {
       "the transcript never exposes the CLI's raw image path wrapper"
     );
   });
+
+  it("hides injected AGENTS.md text and shows each response's tokens on its agent row", async () => {
+    const records = [
+      record("session_meta", { id: "019fbb99-bd87-7c80-afec-ee65e2ebbe1c" }),
+      record("response_item", {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: "# AGENTS.md instructions\n\n<INSTRUCTIONS>x" }],
+      }),
+      record("response_item", {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: "Do the thing" }],
+      }),
+      record("response_item", {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "On it." }],
+      }),
+      record("token_usage_record", {
+        usage: {
+          input_tokens: 1000,
+          cached_input_tokens: 800,
+          cache_write_input_tokens: 0,
+          output_tokens: 42,
+        },
+      }),
+      record("response_item", {
+        type: "function_call_output",
+        call_id: "c",
+        output: "done",
+      }),
+      record("token_usage_record", { usage: { input_tokens: 5, output_tokens: 1 } }),
+    ];
+    fs.writeFileSync(ROLLOUT, records.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+    const all = await readCodexTranscript(ROLLOUT, {
+      limit: 20,
+      afterLine: null,
+      beforeLine: null,
+      offset: 0,
+    });
+    const users = all.messages.filter((m) => m.sender === "user");
+    assert.deepEqual(
+      users.map((m) => m.content[0].text),
+      ["Do the thing"]
+    );
+    const reply = all.messages.find((m) => m.sender === "assistant");
+    assert.deepEqual(reply.usage, {
+      input_tokens: 200,
+      cache_read_input_tokens: 800,
+      cache_creation_input_tokens: 0,
+      output_tokens: 42,
+    });
+    // A record after a tool result has no agent row to go on.
+    assert.equal(all.messages.find((m) => m.sender === "tool").usage, undefined);
+  });
 });

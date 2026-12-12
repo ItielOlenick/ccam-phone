@@ -1,0 +1,323 @@
+/**
+ * @file codex-parity.test.js
+ * @description Tests for the Codex side of the phone dashboard: reading Codex's input off real
+ * screens (Codex CLI 0.164.0, in fixtures/codex-screen), its /model lists and its answer, a Codex
+ * session's state, question, model and folder from its rollout, Codex's own model list, and the
+ * dashboard's Codex defaults.
+ * @author Son Nguyen <hoangson091104@gmail.com>
+ */
+
+"use strict";
+
+const test = require("node:test");
+const { describe } = test;
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "ccam-codex-parity-"));
+process.env.DASHBOARD_CODEX_HOME = path.join(TMP, "codex");
+process.env.DASHBOARD_DATA_DIR = path.join(TMP, "data");
+process.env.CCAM_CODEX_LIVE = "0";
+
+const screen = require("../lib/codex-screen");
+const sw = require("../lib/codex-model-switch");
+const live = require("../lib/codex-live");
+const models = require("../lib/codex-models");
+const codeMode = require("../lib/code-mode");
+
+test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+
+const FIX = path.join(__dirname, "fixtures", "codex-screen");
+const fixture = (name) => fs.readFileSync(path.join(FIX, `${name}.txt`), "utf8");
+const plain = (s) => s.replace(/\x1b\[[0-9;:]*m/g, "");
+
+describe("Codex input", () => {
+  test("the placeholder is empty, typed text is a draft", () => {
+    assert.deepEqual(screen.readInput(fixture("empty")), { state: "empty", text: "" });
+    assert.deepEqual(screen.readInput(fixture("draft")), {
+      state: "draft",
+      text: "fix the login bug",
+    });
+  });
+
+  test("a wrapped, multi-line draft is read whole", () => {
+    const read = screen.readInput(fixture("multiline"));
+    assert.equal(read.state, "draft");
+    assert.match(read.text, /^line one is quite long/);
+    assert.match(read.text, /second line$/);
+    assert.ok(
+      screen.inputHolds(
+        fixture("multiline"),
+        "line one is quite long and it goes on and on and on and on and on and on and on past the width of the pane for sure yes\nsecond line"
+      )
+    );
+    assert.ok(!screen.inputHolds(fixture("multiline"), "line one"));
+  });
+
+  test("an open list hides the input", () => {
+    assert.equal(screen.readInput(fixture("model-list")).state, "none");
+    assert.equal(screen.readInput(fixture("level-list")).state, "none");
+  });
+
+  test("the colored prompt at Max and the » prompt at Ultra are the input", () => {
+    assert.equal(screen.readInput(fixture("max")).state, "empty");
+    assert.equal(screen.readInput(fixture("ultra")).state, "empty");
+  });
+
+  test("earlier messages (dim ›) and menu rows (reverse ›) are not the input", () => {
+    assert.equal(screen.readInput("\x1b[1;2m› \x1b[0mearlier message\n").state, "none");
+    assert.equal(screen.readInput("\x1b[1;7m› 2. GPT-6.1-Sol\x1b[0m\n").state, "none");
+    assert.equal(screen.readInput("").state, "none");
+  });
+});
+
+describe("Codex /model screens", () => {
+  test("reads the model list with its cursor and current model", () => {
+    const list = sw.readList(plain(fixture("model-list")), sw.MODEL_LIST);
+    assert.ok(list);
+    assert.ok(list.rows.length >= 5);
+    const current = list.rows.find((r) => r.current);
+    assert.equal(current.label, "GPT-6.1-Sol");
+    assert.equal(list.cursor, current.num);
+    assert.equal(list.sessionOnly, false);
+  });
+
+  test("reads the level list, which offers this session only", () => {
+    const list = sw.readList(plain(fixture("level-list")), sw.LEVEL_LIST);
+    assert.ok(list);
+    assert.deepEqual(list.rows.map((r) => r.label).slice(0, 4), [
+      "Low",
+      "Medium",
+      "High",
+      "Extra high",
+    ]);
+    assert.equal(list.rows.find((r) => r.num === list.cursor).label, "High");
+    assert.equal(list.sessionOnly, true);
+  });
+
+  test("reads Codex's answer only right above the input", () => {
+    assert.equal(
+      sw.readChanged(plain(fixture("max"))),
+      "Model changed to gpt-6.1-sol max for this session only"
+    );
+    // Codex 0.177 draws rules above and below the input; its input and status line still read.
+    const v177 = fixture("changed-0177");
+    assert.equal(
+      sw.readChanged(plain(v177)),
+      "Model changed to gpt-6.1-sol medium for this session only"
+    );
+    assert.deepEqual(screen.readInput(v177), { state: "empty", text: "" });
+    assert.deepEqual(sw.readStatusLine(plain(v177)), { label: "GPT-6.1-Sol", effort: "medium" });
+    // While the list is open the input is hidden: no answer is read.
+    assert.equal(sw.readChanged(plain(fixture("model-list"))), null);
+    assert.deepEqual(
+      sw.parseChanged("Model changed to gpt-6-luna extra high for this session only"),
+      {
+        model: "gpt-6-luna",
+        effort: "xhigh",
+      }
+    );
+    assert.equal(sw.parseChanged("banana"), null);
+  });
+
+  test("reads the model and level in the status line, not the Max/Ultra banner", () => {
+    assert.deepEqual(sw.readStatusLine(plain(fixture("empty"))), {
+      label: "GPT-6.1-Sol",
+      effort: "high",
+    });
+    assert.equal(sw.readStatusLine(plain(fixture("max"))), null);
+    assert.equal(sw.readStatusLine(plain(fixture("ultra"))), null);
+  });
+});
+
+/** Write a rollout for a session id under the test Codex home. */
+function rollout(id, rows) {
+  const dir = path.join(process.env.DASHBOARD_CODEX_HOME, "sessions", "2026", "12", "11");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `rollout-2026-12-11T10-00-00-${id}.jsonl`);
+  fs.writeFileSync(file, rows.map((r) => JSON.stringify(r) + "\n").join(""));
+  return file;
+}
+const ev = (type, extra = {}) => ({ type: "event_msg", payload: { type, ...extra } });
+const item = (payload) => ({ type: "response_item", payload });
+
+describe("Codex session state from its rollout", () => {
+  const ID = "01a266f3-07ab-7f83-a9b3-48b7946197ab";
+
+  test("finds the rollout and the folder it started in", () => {
+    const file = rollout(ID, [
+      { type: "session_meta", payload: { id: ID, cwd: "/home/user/project" } },
+    ]);
+    assert.equal(live.rolloutFile(ID), file);
+    assert.equal(live.homeFolder(ID), "/home/user/project");
+    assert.equal(live.rolloutFile("01a266f3-0000-7000-8000-000000000000"), null);
+    assert.equal(live.rolloutFile("../etc"), null);
+  });
+
+  test("busy during a turn, idle after it, waiting on a blocking question", () => {
+    const meta = { type: "session_meta", payload: { id: ID, cwd: "/x" } };
+    rollout(ID, [meta]);
+    assert.equal(live.rolloutStatus(ID), "idle");
+    rollout(ID, [meta, ev("task_started")]);
+    assert.equal(live.rolloutStatus(ID), "busy");
+    const ask = item({
+      type: "function_call",
+      name: "request_user_input",
+      call_id: "c1",
+      arguments: JSON.stringify({ questions: [{ id: "q", question: "Which?", options: [] }] }),
+    });
+    rollout(ID, [meta, ev("task_started"), ask]);
+    assert.equal(live.rolloutStatus(ID), "waiting");
+    assert.equal(live.pendingQuestion(ID).questions[0].question, "Which?");
+    const answered = item({ type: "function_call_output", call_id: "c1", output: "{}" });
+    rollout(ID, [meta, ev("task_started"), ask, answered]);
+    assert.equal(live.rolloutStatus(ID), "busy");
+    assert.equal(live.pendingQuestion(ID), null);
+    rollout(ID, [meta, ev("task_started"), ask, answered, ev("task_complete")]);
+    assert.equal(live.rolloutStatus(ID), "idle");
+    // The non-blocking kind does not wait on the person.
+    const later = item({ type: "function_call", name: "request_user_input_async", call_id: "c2" });
+    rollout(ID, [meta, ev("task_started"), later]);
+    assert.equal(live.rolloutStatus(ID), "busy");
+  });
+
+  test("a turn that wrote many MB is still read from its start", () => {
+    // Several MB of output, with characters of more than one byte cut at the chunk edges.
+    const filler = Array.from({ length: 2500 }, (_, i) =>
+      item({
+        type: "function_call_output",
+        call_id: `o${i}`,
+        output: `שלום ${i} `.repeat(200),
+      })
+    );
+    const ask = item({ type: "function_call", name: "request_user_input", call_id: "q1" });
+    const file = rollout(ID, [
+      { type: "session_meta", payload: { id: ID, cwd: "/x" } },
+      ev("task_complete"),
+      { type: "turn_context", payload: { model: "gpt-6-luna", effort: "max" } },
+      ev("task_started"),
+      ask,
+      ...filler,
+    ]);
+    assert.ok(fs.statSync(file).size > 4 * 1024 * 1024);
+    assert.equal(live.rolloutStatus(ID), "waiting");
+    assert.deepEqual(live.pendingQuestion(ID), {});
+    const now = live.currentSettings(ID);
+    assert.equal(now.model, "gpt-6-luna");
+    assert.equal(now.effort, "max");
+    // The answer, still in the same long turn: working, and read again though cached before.
+    fs.appendFileSync(
+      file,
+      JSON.stringify(item({ type: "function_call_output", call_id: "q1", output: "{}" })) + "\n"
+    );
+    assert.equal(live.rolloutStatus(ID), "busy");
+    fs.appendFileSync(file, JSON.stringify(ev("task_complete")) + "\n");
+    assert.equal(live.rolloutStatus(ID), "idle");
+  });
+
+  test("the model and level of the last turn", () => {
+    rollout(ID, [
+      { type: "session_meta", payload: { id: ID, cwd: "/x" } },
+      ev("thread_settings_applied", {
+        thread_settings: { model: "gpt-6.1-sol", reasoning_effort: "high" },
+      }),
+      { type: "turn_context", payload: { model: "gpt-6-luna", effort: "medium" } },
+    ]);
+    const now = live.currentSettings(ID);
+    assert.equal(now.model, "gpt-6-luna");
+    assert.equal(now.effort, "medium");
+  });
+
+  test("a delivered job line is found in the rollout", () => {
+    rollout(ID, [
+      { type: "session_meta", payload: { id: ID, cwd: "/x" } },
+      item({
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: '<scheduled-job id="7" created-by="user">' }],
+      }),
+    ]);
+    assert.ok(live.rolloutHas(ID, '<scheduled-job id=\\"7\\" '));
+    assert.ok(!live.rolloutHas(ID, '<scheduled-job id=\\"8\\" '));
+  });
+
+  test("CCAM_CODEX_LIVE=0 reports no live processes", () => {
+    assert.deepEqual(live.liveCodexProcesses(), []);
+  });
+});
+
+describe("Codex models and the dashboard's Codex defaults", () => {
+  const home = process.env.DASHBOARD_CODEX_HOME;
+  fs.mkdirSync(home, { recursive: true });
+  const levels = (...e) => e.map((effort) => ({ effort, description: "" }));
+  fs.writeFileSync(
+    path.join(home, "models_cache.json"),
+    JSON.stringify({
+      models: [
+        {
+          slug: "gpt-b",
+          display_name: "GPT-B",
+          visibility: "list",
+          priority: 2,
+          supported_reasoning_levels: levels("low", "medium", "high", "max"),
+          default_reasoning_level: "medium",
+        },
+        {
+          slug: "gpt-a",
+          display_name: "GPT-A",
+          visibility: "list",
+          priority: 1,
+          supported_reasoning_levels: levels("low", "high", "ultra"),
+          default_reasoning_level: "low",
+        },
+        { slug: "hidden", display_name: "Hidden", visibility: "hide", priority: 0 },
+      ],
+    })
+  );
+  fs.writeFileSync(
+    path.join(home, "config.toml"),
+    'model = "gpt-a"\nmodel_reasoning_effort = "high"\n\n[tui]\nmodel = "not-this"\n'
+  );
+
+  test("lists what /model lists, in Codex's order, with each model's levels", () => {
+    const list = models.codexModels();
+    assert.deepEqual(
+      list.map((m) => m.id),
+      ["gpt-a", "gpt-b"]
+    );
+    assert.deepEqual(list[0].efforts, ["low", "high", "ultra"]);
+    assert.equal(list[1].defaultEffort, "medium");
+  });
+
+  test("reads the user's Codex defaults from the top of config.toml", () => {
+    assert.deepEqual(models.codexDefaults(), { model: "gpt-a", effort: "high" });
+  });
+
+  test("a level must be one the model (or the default model) takes", () => {
+    assert.equal(models.validCodexChoice("", ""), null);
+    assert.equal(models.validCodexChoice("gpt-b", "max"), null);
+    assert.match(models.validCodexChoice("gpt-b", "ultra"), /level/);
+    assert.match(models.validCodexChoice("nope", ""), /model/);
+    assert.equal(models.validCodexChoice("", "ultra"), null); // gpt-a, the default, takes it
+    assert.match(models.validCodexChoice("", "max"), /level/);
+  });
+
+  test("Codex defaults are kept beside Claude's and checked", () => {
+    assert.deepEqual(codeMode.readDefaults(), {
+      model: "",
+      effort: "",
+      codeMode: false,
+      codexModel: "",
+      codexEffort: "",
+    });
+    const saved = codeMode.writeDefaults({ codexModel: "gpt-b", codexEffort: "max" });
+    assert.equal(saved.codexModel, "gpt-b");
+    assert.equal(saved.codexEffort, "max");
+    assert.equal(saved.model, "");
+    assert.throws(() => codeMode.writeDefaults({ codexEffort: "ultra" }), { code: "EBADEFFORT" });
+    assert.throws(() => codeMode.writeDefaults({ codexModel: "nope" }), { code: "EBADMODEL" });
+    assert.equal(codeMode.readDefaults().codexEffort, "max");
+  });
+});

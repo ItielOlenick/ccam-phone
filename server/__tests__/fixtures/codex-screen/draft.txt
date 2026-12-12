@@ -1,0 +1,16 @@
+[2m• [0mModel changed to gpt-6.1-sol medium for this session only
+
+[2m• [0mModel changed to gpt-6.1-terra low for this session only
+
+[2m• [0mModel changed to gpt-6.1-sol high for this session only
+
+[2m• [0mModel changed to gpt-6.1-sol max for this session only
+
+[2m• [0mModel changed to gpt-6.1-sol ultra for this session only
+
+[2m• [0mModel changed to gpt-6.1-sol high for this session only
+
+
+[1m›[0m fix the login bug
+
+  [38;2;246;226;183mGPT-6.1-Sol high[39m · [38;2;171;223;167m/home/user/project[39m · [38;2;116;199;236mRu…[39m  ⚠ [38;2;196;167;103m1 warning[39m · [1mf2[0m to view

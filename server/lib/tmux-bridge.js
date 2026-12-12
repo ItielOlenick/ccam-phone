@@ -4,8 +4,9 @@
  * dashboard read its screen and type into it, so a session that lives in a terminal can be
  * answered from the phone. Claude Code writes each live interactive session to
  * `~/.claude/sessions/<pid>.json` ({ pid, sessionId }); the pane is found by walking that pid's
- * parent chain up to a tmux pane's shell pid. Codex sessions fall back to a snapshot file
- * of the tmux panes and their agents, when CCAM_TMUX_STATE_FILE names one.
+ * parent chain up to a tmux pane's shell pid. A Codex session's process is the one holding its
+ * thread writer lock (`codex-live.js`); a snapshot file of the tmux panes and their agents, when
+ * CCAM_TMUX_STATE_FILE names one, is the last fallback.
  * Every tmux call uses execFile with an argument array (no shell).
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
@@ -17,6 +18,7 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { execFile } = require("node:child_process");
+const codexLive = require("./codex-live");
 
 const TMUX = process.env.CCAM_TMUX_BIN || "tmux";
 /** Keys the dashboard may send by name, besides literal text. */
@@ -47,8 +49,12 @@ const ALLOWED_KEYS = new Set([
   "n",
 ]);
 const SESSION_ID_RE = /^[A-Za-z0-9-]{8,}$/;
+/** The key of a window started for a new Codex task (`windowKey`), named after its pane. */
+const WINDOW_KEY_RE = /^window-\d+$/;
 /** A model alias ("opus") or full id ("claude-opus-4-8"); an effort level ("xhigh"). */
 const MODEL_RE = /^[a-z][a-z0-9-]{1,40}$/;
+/** A Codex model slug ("gpt-6.1-sol"). */
+const CODEX_MODEL_RE = /^[a-z][a-z0-9.-]{1,40}$/;
 const EFFORT_RE = /^[a-z]{2,20}$/;
 const MAX_TEXT = 20000;
 
@@ -237,11 +243,12 @@ function sessionOfPid(pid) {
     const d = JSON.parse(fs.readFileSync(path.join(home, "sessions", `${pid}.json`), "utf8"));
     return d.sessionId || null;
   } catch {
-    return null;
+    // A Codex process: the thread whose writer lock it holds.
+    return codexLive.sessionOfCodexPid(pid);
   }
 }
 
-/** Sessions running in a pane, from the live Claude processes under it. */
+/** Sessions running in a pane, from the live Claude and Codex processes under it. */
 function sessionsInPane(pane, panes) {
   const dir = path.join(process.env.CLAUDE_HOME || path.join(os.homedir(), ".claude"), "sessions");
   const ids = new Set();
@@ -249,7 +256,7 @@ function sessionsInPane(pane, panes) {
   try {
     files = fs.readdirSync(dir).filter((f) => /^\d+\.json$/.test(f));
   } catch {
-    return ids;
+    /* no Claude sessions: Codex ones are still looked for */
   }
   for (const f of files) {
     const pid = Number(f.slice(0, -5));
@@ -260,8 +267,34 @@ function sessionsInPane(pane, panes) {
       break;
     }
   }
+  for (const l of codexLive.liveCodexProcesses()) {
+    for (let p = l.pid, hops = 0; p && hops < 20; p = parentPid(p), hops++) {
+      if (!panes.has(p)) continue;
+      if (panes.get(p) === pane) ids.add(l.sessionId);
+      break;
+    }
+  }
   ids.delete(null);
   return ids;
+}
+
+/**
+ * The Codex session a pane runs, once Codex has opened its thread (a new Codex task has no id up
+ * front). The pane is then also known by that id, like a Claude task.
+ * @param {string} pane
+ * @returns {Promise<string|null>}
+ */
+async function codexSessionOf(pane) {
+  let panes;
+  try {
+    panes = await panesByPid();
+  } catch {
+    return null;
+  }
+  const live = new Set(codexLive.liveCodexProcesses().map((l) => l.sessionId));
+  const id = [...sessionsInPane(pane, panes)].find((x) => live.has(x)) || null;
+  if (id) spawned.set(id, pane);
+  return id;
 }
 
 /**
@@ -307,8 +340,10 @@ async function findPane(sessionId) {
   const started = spawned.get(sessionId);
   if (started && panes.busy.has(started)) {
     // After /clear the window runs another conversation, so it is no longer this session's.
+    // A window key (a new Codex task, before its thread is known) names the window itself,
+    // so it stays the window's once Codex has opened its thread there.
     const here = sessionsInPane(started, panes);
-    if (here.size === 0 || here.has(sessionId)) return started;
+    if (here.size === 0 || here.has(sessionId) || WINDOW_KEY_RE.test(sessionId)) return started;
     spawned.delete(sessionId);
   }
   // Still in its shell's start-up: the shell itself may be asking something.
@@ -317,7 +352,7 @@ async function findPane(sessionId) {
     const task = isStarting(pid, pane, panes);
     if (task && windowKey(task, pane) === sessionId) return pane;
   }
-  const pid = claudePid(sessionId);
+  const pid = claudePid(sessionId) || codexLive.codexPid(sessionId);
   if (pid) {
     for (let p = pid, hops = 0; p && hops < 20; p = parentPid(p), hops++) {
       if (panes.has(p)) return panes.get(p);
@@ -356,7 +391,7 @@ async function send(pane, { text, submit = true, keys = [] }) {
   }
 }
 
-/** Press `s` in Claude's model list or effort scale: "use this session only" (see model-switch.js). */
+/** Press `s` in Claude's model list or effort scale, or Codex's level list: "use this session only" (see model-switch.js, codex-model-switch.js). */
 async function pressSessionOnly(pane) {
   await tmux(["send-keys", "-t", pane, "s"]);
 }
@@ -480,9 +515,9 @@ async function startAgent({
   env = {},
   label,
 }) {
-  if (model && (provider !== "claude" || !MODEL_RE.test(model)))
+  if (model && !(provider === "codex" ? CODEX_MODEL_RE : MODEL_RE).test(model))
     throw Object.assign(new Error("bad model"), { code: "EBADMODEL" });
-  if (effort && (provider !== "claude" || !EFFORT_RE.test(effort)))
+  if (effort && !EFFORT_RE.test(effort))
     throw Object.assign(new Error("bad effort level"), { code: "EBADEFFORT" });
   if (prompt.length > MAX_TEXT)
     throw Object.assign(new Error("text too long"), { code: "ETOOLONG" });
@@ -492,6 +527,9 @@ async function startAgent({
     provider === "claude" ? resumeSessionId || crypto.randomUUID() : resumeSessionId || null;
   const promptArg = prompt ? ' "$p"' : "";
   const modelArg = (model ? ' --model "$m"' : "") + (effort ? ' --effort "$e"' : "");
+  // Codex takes the reasoning level as a config value; its TOML string is quoted in the shell.
+  const codexArgs =
+    (model ? ' -m "$m"' : "") + (effort ? ' -c "model_reasoning_effort=\\"$e\\""' : "");
   // No "Update available" menu in front of it either.
   const codex = "command codex --yolo -c check_for_update_on_startup=false";
   let agent;
@@ -500,7 +538,9 @@ async function startAgent({
       ? `command claude --dangerously-skip-permissions --resume "$id"${modelArg}${promptArg}`
       : `command claude --dangerously-skip-permissions --session-id "$id"${modelArg}${promptArg}`;
   } else if (provider === "codex") {
-    agent = resumeSessionId ? `${codex} resume "$id"${promptArg}` : `${codex}${promptArg}`;
+    agent = resumeSessionId
+      ? `${codex} resume${codexArgs} "$id"${promptArg}`
+      : `${codex}${codexArgs}${promptArg}`;
   } else {
     throw Object.assign(new Error(`unknown provider: ${provider}`), { code: "EBADPROVIDER" });
   }
@@ -626,6 +666,7 @@ async function endAgent(pane, provider = "claude") {
 }
 
 module.exports = {
+  codexSessionOf,
   findPane,
   taskWindows,
   windowState,

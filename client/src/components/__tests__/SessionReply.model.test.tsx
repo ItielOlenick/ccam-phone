@@ -33,6 +33,9 @@ vi.mock("../../lib/api", () => ({
       setEffort: vi.fn(),
       spawn: vi.fn(),
       send: vi.fn(),
+      codexModels: vi.fn(),
+      codexSettings: vi.fn(),
+      codexSwitch: vi.fn(),
     },
   },
 }));
@@ -135,10 +138,85 @@ describe("model of a live chat", () => {
     await click("Yes, switch");
     expect(api.terminal.model).toHaveBeenCalledWith("a", "haiku");
   });
+});
 
-  it("has no button for Codex", async () => {
-    await show({ provider: "codex" });
-    expect(screen.queryByRole("button", { name: "Model" })).toBeNull();
+describe("model and reasoning level of a Codex chat", () => {
+  const catalog = {
+    models: [
+      {
+        id: "gpt-a",
+        label: "GPT-A",
+        hint: "",
+        efforts: ["low", "high", "max"],
+        defaultEffort: "low",
+      },
+      {
+        id: "gpt-b",
+        label: "GPT-B",
+        hint: "",
+        efforts: ["low", "medium"],
+        defaultEffort: "medium",
+      },
+    ],
+    defaults: { model: "gpt-a", effort: "high" },
+  };
+  beforeEach(() => {
+    vi.mocked(api.terminal.codexModels).mockResolvedValue(catalog);
+    vi.mocked(api.terminal.codexSettings).mockResolvedValue({
+      model: "gpt-a",
+      effort: "high",
+      live: true,
+    });
+  });
+
+  it("shows the current pick of a live chat and switches both in one go", async () => {
+    vi.mocked(api.terminal.codexSwitch).mockResolvedValue({
+      ok: true,
+      message: "Model changed to gpt-b medium for this session only",
+    });
+    await show({ provider: "codex", model: "gpt-a" });
+    await click("Model");
+    expect(api.terminal.codexSettings).toHaveBeenCalledWith("a");
+    expect(button("GPT-A")).toHaveAttribute("aria-pressed", "true");
+    expect(chip("Reasoning", "High")).toHaveAttribute("aria-pressed", "true");
+    // Claude's own pickers are not shown.
+    expect(screen.queryByRole("button", { name: "Opus" })).toBeNull();
+    vi.mocked(api.terminal.codexSettings).mockResolvedValue({
+      model: "gpt-b",
+      effort: "medium",
+      live: true,
+    });
+    await click("GPT-B");
+    expect(api.terminal.codexSwitch).toHaveBeenCalledWith("a", { model: "gpt-b" });
+    expect(api.terminal.model).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Model changed to gpt-b medium for this session only")
+    ).toBeInTheDocument();
+    expect(button("GPT-B")).toHaveAttribute("aria-pressed", "true");
+    expect(chip("Reasoning", "Medium")).toHaveAttribute("aria-pressed", "true");
+    // Only the levels the model takes.
+    expect(within(screen.getByRole("group", { name: "Reasoning" })).queryByText("Max")).toBeNull();
+  });
+
+  it("an ended chat continues on the picked model and level", async () => {
+    vi.mocked(api.terminal.get).mockRejectedValue(new Error("not running in tmux"));
+    await show({ provider: "codex", status: "completed", awaiting_input_since: null });
+    await click("Model");
+    await click("GPT-A");
+    await act(async () => void fireEvent.click(chip("Reasoning", "Max")));
+    const box = screen.getByPlaceholderText("Continue this session…");
+    fireEvent.change(box, { target: { value: "go on" } });
+    await act(async () => void fireEvent.keyDown(box, { key: "Enter", ctrlKey: true }));
+    await act(async () => {});
+    expect(api.terminal.spawn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "codex",
+        resumeSessionId: "a",
+        model: "gpt-a",
+        effort: "max",
+      })
+    );
+    expect(api.terminal.codexSwitch).not.toHaveBeenCalled();
   });
 });
 
@@ -248,10 +326,48 @@ describe("model and effort of a new task", () => {
     await click("Max");
     await click("Codex");
     expect(screen.queryByRole("button", { name: "Fable" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
+    // Claude's effort row is gone (Codex has its own reasoning row).
+    expect(screen.queryByRole("group", { name: "Effort" })).toBeNull();
     await click("Start");
     expect(vi.mocked(api.terminal.spawn).mock.calls[0]![0]).not.toHaveProperty("model");
     expect(vi.mocked(api.terminal.spawn).mock.calls[0]![0]).not.toHaveProperty("effort");
+  });
+
+  it("for Codex: Codex's own models and the picked model's levels are sent", async () => {
+    vi.mocked(api.terminal.codexModels).mockResolvedValue({
+      models: [
+        {
+          id: "gpt-a",
+          label: "GPT-A",
+          hint: "",
+          efforts: ["low", "high", "max"],
+          defaultEffort: "low",
+        },
+        {
+          id: "gpt-b",
+          label: "GPT-B",
+          hint: "",
+          efforts: ["low", "medium"],
+          defaultEffort: "medium",
+        },
+      ],
+      defaults: { model: "gpt-a", effort: "high" },
+    });
+    await open();
+    await click("Codex");
+    await act(async () => {});
+    await click("GPT-A");
+    await act(async () => void fireEvent.click(chip("Reasoning", "Max")));
+    // A model that doesn't take the level clears it.
+    await click("GPT-B");
+    expect(chip("Reasoning", "Default")).toHaveAttribute("aria-pressed", "true");
+    await click("GPT-A");
+    await act(async () => void fireEvent.click(chip("Reasoning", "High")));
+    await click("Start");
+    expect(api.terminal.spawn).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "codex", model: "gpt-a", effort: "high" })
+    );
+    expect(vi.mocked(api.terminal.spawn).mock.calls[0]![0]).not.toHaveProperty("codeMode");
   });
 
   it("is sent when picked", async () => {

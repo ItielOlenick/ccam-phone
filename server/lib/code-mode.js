@@ -1,7 +1,8 @@
 /**
  * @file code-mode.js
  * @description Claude Code's Code Mode (experimental) for sessions the dashboard starts, and the
- * dashboard's own defaults for new Claude tasks (model, effort, Code Mode).
+ * dashboard's own defaults for new tasks (Claude: model, effort, Code Mode; Codex: model and
+ * reasoning level).
  *
  * Code Mode is the env var CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1, read once when Claude starts
  * (checked on 2.1.332, 11/26). A chat keeps the mode it started with: resuming a Code Mode chat
@@ -20,6 +21,7 @@ const { getDataDir } = require("./claude-home");
 
 const CODE_MODE_ENV = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE";
 const { CLAUDE_MODELS: MODELS, codeModeAllowed } = require("./claude-models");
+const codexModels = require("./codex-models");
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** The marker row is written at the start; this much of the file is enough to find it. */
 const HEAD_BYTES = 1024 * 1024;
@@ -50,9 +52,10 @@ function defaultsFile() {
 }
 
 /**
- * The dashboard's defaults for a new Claude task. Empty model/effort = Claude's own default
- * (its ~/.claude/settings.json).
- * @returns {{ model: string, effort: string, codeMode: boolean }}
+ * The dashboard's defaults for a new task. Empty model/effort = Claude's own default (its
+ * ~/.claude/settings.json); empty codexModel/codexEffort = Codex's own (its config.toml).
+ * @returns {{ model: string, effort: string, codeMode: boolean, codexModel: string,
+ *   codexEffort: string }}
  */
 function readDefaults() {
   let raw = {};
@@ -65,12 +68,21 @@ function readDefaults() {
     model: MODELS.includes(raw.model) ? raw.model : "",
     effort: EFFORTS.includes(raw.effort) ? raw.effort : "",
     codeMode: raw.codeMode === true,
+    codexModel:
+      typeof raw.codexModel === "string" && codexModels.codexModel(raw.codexModel)
+        ? raw.codexModel
+        : "",
+    codexEffort:
+      typeof raw.codexEffort === "string" && codexModels.CODEX_EFFORTS.includes(raw.codexEffort)
+        ? raw.codexEffort
+        : "",
   };
 }
 
 /**
  * Save some of the defaults; unknown values are refused.
- * @param {{ model?: string, effort?: string, codeMode?: boolean }} patch
+ * @param {{ model?: string, effort?: string, codeMode?: boolean, codexModel?: string,
+ *   codexEffort?: string }} patch
  */
 function writeDefaults(patch) {
   const next = { ...readDefaults() };
@@ -88,6 +100,18 @@ function writeDefaults(patch) {
     if (typeof patch.codeMode !== "boolean")
       throw Object.assign(new Error("codeMode must be true or false"), { code: "EBADCODEMODE" });
     next.codeMode = patch.codeMode;
+  }
+  if (patch.codexModel !== undefined) next.codexModel = patch.codexModel;
+  if (patch.codexEffort !== undefined) next.codexEffort = patch.codexEffort;
+  if (patch.codexModel !== undefined || patch.codexEffort !== undefined) {
+    const bad =
+      typeof next.codexModel !== "string" || typeof next.codexEffort !== "string"
+        ? "unknown model"
+        : codexModels.validCodexChoice(next.codexModel, next.codexEffort);
+    if (bad)
+      throw Object.assign(new Error(`Codex: ${bad}`), {
+        code: /level/.test(bad) ? "EBADEFFORT" : "EBADMODEL",
+      });
   }
   if (next.codeMode && !codeModeAllowed(next.model))
     throw Object.assign(new Error("Code Mode needs the newest model of a family"), {

@@ -5,7 +5,7 @@
  * it. Used so a job with a watcher is not shown as done, so its session is not closed under it, and so
  * the "needs you" push skips a turn that ends while work still runs. A subagent that reported its end
  * after its last log write is over. Also tells whether a person typed in a conversation, ever or
- * since a time.
+ * since a time (Claude transcripts and Codex rollouts).
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -222,8 +222,19 @@ function createBackgroundReader(proc, over = {}) {
 const INJECTED =
   /^\s*<(?:scheduled-job|task-notification|command-|local-command|system-reminder|bash-|artifact-content)|^\s*(?:This session is being continued|Another Claude session sent|\[Request interrupted)/;
 
+/** Text Codex puts in the conversation as a user message, not written by a person. */
+const CODEX_CONTEXT = /^\s*(?:<environment_context>|<user_instructions>|# AGENTS\.md instructions)/;
+
 /** What a person said in this transcript entry, or "". Also a message typed while the agent worked. */
 function personSaid(e) {
+  // A Codex rollout: a user message item. Codex also adds its own context (environment, AGENTS.md).
+  if (e.type === "response_item" && e.payload?.type === "message") {
+    if (e.payload.role !== "user" || !Array.isArray(e.payload.content)) return "";
+    const said = e.payload.content
+      .map((b) => b.text || (b.type === "input_image" ? "image" : ""))
+      .join(" ");
+    return INJECTED.test(said) || CODEX_CONTEXT.test(said) ? "" : said.trim();
+  }
   if (e.isSidechain || e.isMeta || e.isCompactSummary) return "";
   const queued = e.type === "attachment" && e.attachment?.type === "queued_command";
   if (e.type !== "user" && !queued) return "";

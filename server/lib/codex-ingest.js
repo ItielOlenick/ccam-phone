@@ -948,7 +948,23 @@ function resumeCodexSessionAtPrompt(sessionId) {
   };
 }
 
+/** A rollout row that is a blocking question to the person (not the non-blocking `_async` one). */
+function isCodexQuestion(record) {
+  return (
+    record?.type === "response_item" &&
+    record.payload?.type === "function_call" &&
+    record.payload.name === "request_user_input"
+  );
+}
+
+/** The call id of a question row, or null. */
+function codexQuestionCall(record) {
+  return isCodexQuestion(record) ? record.payload.call_id || null : null;
+}
+
 function applyCodexTranscriptLifecycle(sessionId, record) {
+  // Waiting on the person's answer, like Claude's permission/question notification.
+  if (isCodexQuestion(record)) return setCodexWaiting(sessionId, "notification");
   const type = record?.type === "event_msg" ? record.payload?.type : null;
   if (!LIFECYCLE_EVENT_TYPES.has(type)) return false;
   if (type === "task_complete") return setCodexWaiting(sessionId, "stop");
@@ -1371,6 +1387,21 @@ function ingestCodexTranscriptWindow(transcriptPath, options, carry) {
     if (record.type === "event_msg" && LIFECYCLE_EVENT_TYPES.has(record.payload?.type)) {
       latestLifecycleRecord = record;
     }
+    // A blocking question (`request_user_input`) waits on the person like an approval does;
+    // its output means it was answered and the turn goes on.
+    // The question may have been read in an earlier batch: then the session waits with reason
+    // "notification", and the first output after it is the answer.
+    const asked = codexQuestionCall(latestLifecycleRecord);
+    if (isCodexQuestion(record)) latestLifecycleRecord = record;
+    else if (
+      record.type === "response_item" &&
+      record.payload?.type === "function_call_output" &&
+      (asked
+        ? record.payload.call_id === asked
+        : !latestLifecycleRecord &&
+          stmts.getSession.get(session.id)?.awaiting_reason === "notification")
+    )
+      latestLifecycleRecord = { type: "event_msg", payload: { type: "task_started" } };
     // Tool invocations are owned by `ingestCodexToolEvents`. The primary
     // cursor records lifecycle, message, and token events only, which keeps a
     // watcher/hook append from creating a duplicate tool row.
@@ -1653,6 +1684,16 @@ function applyCodexHookLifecycle(result, hookType, hookData = null) {
  * that was already cursor-consumed and a working turn that went silent before
  * Codex could write its terminal record.
  */
+/** True when the session's Codex process runs and its rollout says a turn is going on. */
+function stillWorking(sessionId) {
+  try {
+    const live = require("./codex-live");
+    return live.codexPid(sessionId) !== null && live.rolloutStatus(sessionId) === "busy";
+  } catch {
+    return false;
+  }
+}
+
 function reconcileCodexSessionLiveness({
   workingIdleMs = DEFAULT_WORKING_IDLE_MS,
   hookOnlyIdleMs = DEFAULT_HOOK_ONLY_IDLE_MS,
@@ -1712,7 +1753,9 @@ function reconcileCodexSessionLiveness({
           // The session remains eligible through its persisted timestamp.
         }
       }
-      if (Date.now() - lastActivityMs >= workingIdleMs) {
+      // A live Codex process whose rollout says the turn still runs (a long command writes
+      // nothing until it ends) is working, not interrupted.
+      if (Date.now() - lastActivityMs >= workingIdleMs && !stillWorking(session.id)) {
         didChange = setCodexWaiting(session.id, "interrupted");
       }
     }

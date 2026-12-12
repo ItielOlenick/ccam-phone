@@ -1220,3 +1220,60 @@ describe("Codex rollout ingestor", () => {
     });
   });
 });
+
+it("a blocking question waits on the person (Needs you) until it is answered, across reads", (t) => {
+  const id = "019faabb-5678-7123-8123-123456789abc";
+  const file = path.join(process.env.DASHBOARD_CODEX_HOME, "sessions", `rollout-${id}.jsonl`);
+  t.after(() => {
+    db.prepare("DELETE FROM sessions WHERE id=?").run(id);
+    db.prepare("DELETE FROM codex_ingest_state WHERE transcript_path=?").run(file);
+    db.prepare("DELETE FROM codex_tool_ingest_state WHERE transcript_path=?").run(file);
+    fs.rmSync(file, { force: true });
+  });
+  const add = (type, payload) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify(record(type, payload)) + "\n");
+  };
+  add("session_meta", { id, cwd: TMP, timestamp: "2026-08-01T12:00:00.000Z" });
+  add("event_msg", { type: "user_message", message: "Plan it" });
+  add("event_msg", { type: "task_started" });
+  ingestCodexTranscript(file);
+  assert.equal(stmts.getSession.get(id).awaiting_input_since, null);
+
+  add("response_item", {
+    type: "function_call",
+    name: "request_user_input",
+    call_id: "ask-1",
+    arguments: JSON.stringify({ questions: [{ id: "q", question: "Which?", options: [] }] }),
+  });
+  ingestCodexTranscript(file);
+  assert.equal(stmts.getSession.get(id).awaiting_reason, "notification");
+  assert.equal(stmts.getAgent.get(`codex:${id}`).status, "waiting");
+
+  // Unrelated output (another tool) in the same read as the question does not clear it.
+  add("response_item", { type: "function_call_output", call_id: "other", output: "x" });
+  add("response_item", {
+    type: "function_call",
+    name: "request_user_input",
+    call_id: "ask-2",
+    arguments: "{}",
+  });
+  ingestCodexTranscript(file);
+  assert.equal(stmts.getSession.get(id).awaiting_reason, "notification");
+
+  // The answer comes in a later read: working again.
+  add("response_item", { type: "function_call_output", call_id: "ask-2", output: "{}" });
+  ingestCodexTranscript(file);
+  assert.equal(stmts.getSession.get(id).awaiting_input_since, null);
+  assert.equal(stmts.getAgent.get(`codex:${id}`).status, "working");
+
+  // The non-blocking kind is only a message.
+  add("response_item", {
+    type: "function_call",
+    name: "request_user_input_async",
+    call_id: "ask-3",
+    arguments: "{}",
+  });
+  ingestCodexTranscript(file);
+  assert.equal(stmts.getSession.get(id).awaiting_input_since, null);
+});

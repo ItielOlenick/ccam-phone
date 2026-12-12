@@ -168,7 +168,11 @@ function world(over = {}) {
     onScreen: async () => w.onScreen ?? false,
     capture: async () => w.plain ?? "",
     captureStyled: async () =>
-      w.screen ?? box(w.input ? `❯ ${w.input}` : w.suggestion ? SUGGEST : "❯ "),
+      w.screen ??
+      (w.provider === "codex"
+        ? // Codex's input: a bold "›", a dim placeholder when empty, a blank line, its status line.
+          `\x1b[1m›\x1b[0m ${w.input || "\x1b[2mAsk Codex to do anything\x1b[0m"}\n\n  GPT-6.1-Sol high · /x\n`
+        : box(w.input ? `❯ ${w.input}` : w.suggestion ? SUGGEST : "❯ ")),
     send: async (_p, { text, submit, keys = [] }) => {
       if (text) {
         assert.equal(submit, false);
@@ -194,6 +198,7 @@ function world(over = {}) {
     },
   };
   const proc = {
+    providerOf: () => w.provider || "claude",
     liveSessions: () => w.live,
     hasProcessFor: () => w.processFor,
     transcriptFile: () => w.transcript,
@@ -317,6 +322,34 @@ describe("runner", () => {
     assert.equal(w.spawned.length, 1);
     assert.equal(w.spawned[0].resumeSessionId, SID);
     assert.ok(w.spawned[0].env.CLAUDE_CODE_RESUME_THRESHOLD_MINUTES);
+    assert.equal(state(w, j), "delivered");
+  });
+
+  test("types one line into an idle Codex session, reading Codex's input", async () => {
+    const w = world({ provider: "codex" });
+    const j = w.add();
+    await w.runner().tick();
+    assert.equal(w.sent.length, 1);
+    assert.equal(w.sent[0], jobLine(w.store.get(j.id)));
+    assert.equal(state(w, j), "delivered");
+  });
+
+  test("never types over a draft in a Codex session", async () => {
+    const w = world({ provider: "codex", input: "half a thought" });
+    const j = w.add();
+    await w.runner().tick();
+    assert.equal(w.sent.length, 0);
+    assert.equal(state(w, j), "pending");
+    assert.match(w.store.get(j.id).wait_reason, /draft/);
+  });
+
+  test("resumes an ended Codex session with Codex", async () => {
+    const w = world({ provider: "codex", live: [], pane: null });
+    const j = w.add();
+    await w.runner().tick();
+    assert.equal(w.spawned.length, 1);
+    assert.equal(w.spawned[0].provider, "codex");
+    assert.equal(w.spawned[0].resumeSessionId, SID);
     assert.equal(state(w, j), "delivered");
   });
 
@@ -1519,6 +1552,29 @@ describe("background work of a session", () => {
     assert.equal(personWrote(file), true, "typed while it worked");
   });
 
+  test("tells a person's words from Codex's own in a Codex rollout", () => {
+    const T = Date.parse("2026-11-26T09:16:28Z");
+    const msg = (role, text, min = 0) => ({
+      timestamp: new Date(T + min * 60_000).toISOString(),
+      type: "response_item",
+      payload: { type: "message", role, content: [{ type: "input_text", text }] },
+    });
+    const codex = [
+      { type: "session_meta", payload: { id: "x" } },
+      msg("developer", "<permissions instructions>"),
+      msg("user", "# AGENTS.md instructions for /x\n\n<INSTRUCTIONS>"),
+      msg("user", "<environment_context>\n  <cwd>/x</cwd>"),
+      msg("user", '<scheduled-job id="1">Read it</scheduled-job>'),
+      msg("assistant", "done"),
+    ];
+    write(codex);
+    assert.equal(personWrote(file), false);
+    write([...codex, msg("user", "now the tests", 2)]);
+    assert.equal(personWrote(file), true);
+    assert.equal(personReplied(file, T), true);
+    assert.equal(personReplied(file, T + 5 * 60_000), false);
+  });
+
   test("tells whether a person replied since a time", () => {
     const T = Date.parse("2026-11-25T09:16:28Z");
     const said = (content, min) => ({
@@ -1692,7 +1748,7 @@ describe("routes", () => {
       [{ cwd: "/no/such/folder" }, /folder not found/],
       [{ cwd: "relative" }, /folder not found/],
       [{ windowEnd: "+0m" }, /window ends before/],
-      [{ sessionId: "00000000-0000-0000-0000-000000000000" }, /no such Claude session/],
+      [{ sessionId: "00000000-0000-0000-0000-000000000000" }, /no such Claude or Codex session/],
       [{ sessionId: "../../etc/passwd" }, /bad session id/],
     ]) {
       const r = await call("POST", "", { ...good, ...over });

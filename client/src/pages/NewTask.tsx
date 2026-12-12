@@ -4,8 +4,10 @@
  * Starting it opens the agent in a new window of the "tasks" tmux session on this machine (see
  * `server/lib/tmux-bridge.js`), the same way a terminal session runs here, so it keeps running
  * when the dashboard restarts, its questions and approvals can be answered from the session page,
- * and it can still be opened in a terminal. Claude tasks open their session page; Codex tasks go
- * back to the Board, where the session appears once Codex records it. If something asks a question
+ * and it can still be opened in a terminal. Model and effort (Claude) or model and reasoning
+ * level (Codex) start from the dashboard's defaults. The task's session page opens once it is
+ * recorded; a Codex task is known by its window until Codex opens its thread, and goes back to
+ * the Board if that takes longer than about 30 s. If something asks a question
  * before the agent begins (the shell's own start-up, or trusting a new folder), the window's screen
  * and quick keys show here until it does (`/new?starting=<key>`, so a reload or the Board's
  * "Waiting to start" comes back to it), and so does the output of an agent that failed to start. Folders under /tmp are left out of the project chips, and
@@ -21,6 +23,8 @@ import { api } from "../lib/api";
 import { START_KEYS } from "../components/SessionReply";
 import { PickChips } from "../components/PickChips";
 import { ModelPicker } from "../components/ModelPicker";
+import { CodexModelPicker } from "../components/CodexModelPicker";
+import { useCodexCatalog } from "../lib/codexModels";
 import { codeModeAllowed } from "../lib/claudeModels";
 import {
   AttachButton,
@@ -74,6 +78,7 @@ export function NewTask() {
   const [provider, setProvider] = useState<"claude" | "codex">(
     readPref(LAST_PROVIDER) === "codex" ? "codex" : "claude"
   );
+  const catalog = useCodexCatalog(provider === "codex");
   /**
    * A Claude model alias, thinking effort and Code Mode, starting from the dashboard's defaults
    * (Settings); empty model/effort is Claude's own default. A pick here is for this task only.
@@ -81,6 +86,8 @@ export function NewTask() {
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [codeMode, setCodeMode] = useState(false);
+  /** A Codex model slug and reasoning level, from the dashboard's defaults; "" = Codex's own. */
+  const [codex, setCodex] = useState({ model: "", effort: "" });
   const picked = useRef(false);
   useEffect(() => {
     let stale = false;
@@ -91,6 +98,7 @@ export function NewTask() {
         setModel(d.model);
         setEffort(d.effort);
         setCodeMode(d.codeMode);
+        setCodex({ model: d.codexModel ?? "", effort: d.codexEffort ?? "" });
       })
       .catch(() => {});
     return () => {
@@ -127,10 +135,12 @@ export function NewTask() {
     setClosing(null);
     const tick = async () => {
       let now: "starting" | "running" | "exited" | "gone";
+      let thread: string | undefined;
       try {
         const res = await api.terminal.get(pending, 40, true);
         if (left) return;
         now = res.state ?? "running";
+        thread = res.sessionId;
         setScreen(res.screen);
         setReadError(null);
       } catch (err) {
@@ -146,18 +156,25 @@ export function NewTask() {
       }
       setState(now);
       if (now === "starting" || now === "exited") return;
-      // A new Codex task has no session id yet; once its window is past the start, it is under way.
+      // A new Codex task is known by its window until Codex opens its thread; then its page opens
+      // once the dashboard has recorded it. Without a thread after about 30 s, the Board.
+      let id = pending;
       if (pending.startsWith("window-")) {
-        navigate("/");
-        return;
+        waited += 1;
+        if (!thread) {
+          if (waited > 15) navigate("/");
+          return;
+        }
+        id = thread;
       }
       try {
-        await api.sessions.get(pending, { events: false });
-        if (!left) navigate(`/sessions/${pending}`, { replace: true });
+        await api.sessions.get(id, { events: false });
+        if (!left) navigate(`/sessions/${id}`, { replace: true });
       } catch {
         /* not recorded yet */
       }
     };
+    let waited = 0;
     void tick();
     const id = setInterval(() => void tick(), 2000);
     return () => {
@@ -223,6 +240,8 @@ export function NewTask() {
         ...(provider === "claude" && model ? { model } : {}),
         ...(provider === "claude" && effort ? { effort } : {}),
         ...(provider === "claude" ? { codeMode } : {}),
+        ...(provider === "codex" && codex.model ? { model: codex.model } : {}),
+        ...(provider === "codex" && codex.effort ? { effort: codex.effort } : {}),
       });
       writePref(LAST_CWD, cwd.trim());
       writePref(LAST_PROVIDER, provider);
@@ -407,6 +426,16 @@ export function NewTask() {
             </p>
           )}
         </div>
+      )}
+
+      {provider === "codex" && (
+        <CodexModelPicker
+          catalog={catalog}
+          model={codex.model}
+          effort={codex.effort}
+          onPick={pickWith(setCodex)}
+          none="Default"
+        />
       )}
 
       <div className="flex items-center justify-between gap-3">

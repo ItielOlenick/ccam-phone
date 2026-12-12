@@ -100,7 +100,8 @@ function token() {
   }
 }
 
-const caller = process.env.CLAUDE_CODE_SESSION_ID || "";
+// The session this runs in. Codex first: a Codex started from a Claude shell inherits Claude's id.
+const caller = process.env.CODEX_THREAD_ID || process.env.CLAUDE_CODE_SESSION_ID || "";
 
 /** Reports that may be sent again: a repeat changes nothing, or is only a second line in the log. */
 const REPEATABLE = /^\/\d+\/(?:done|fail|note|answered)$/;
